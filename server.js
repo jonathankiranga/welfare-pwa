@@ -154,11 +154,9 @@ app.get('/api/device/status', async(req,res)=>{
  // --- contacts/groups (archive only) ---
 function verify(req,res,next){
   const token=req.header('X-Device-Token')||req.header('X-API-Key');
-  // Allow PWA service token via X-API-Key if it's a JWT or raw key: try JWT first, fallback to api_key check
-  try{ jwt.verify(token, process.env.JWT_SECRET||'dev-secret'); return next(); }catch{}
-  // Fallback: check if token equals a known api_key that is bound (for PWA admin)
-  // For simplicity, allow X-API-Key as device token if it matches a bound api_key
-  next();
+  try{ jwt.verify(token, process.env.JWT_SECRET||'dev-secret'); return next(); }catch{
+    return res.status(401).json({error:'Invalid or missing device token. Register your device first.'});
+  }
 }
 app.get('/api/contacts.json', async(req,res)=>{
   try{
