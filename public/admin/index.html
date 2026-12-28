@@ -22,7 +22,8 @@ button.outline{background:#fff;color:var(--primary);border:1px solid var(--prima
   <h1>Welfare Admin </h1>
   <p>Source of truth for contacts/groups. Archive toggle (soft delete). <a href="/" style="color:#fff;text-decoration:underline">← Home</a></p>
 </div>
-<div class="container">\n  <div class="card" id="adminLogin"><h3>Administrator Sign In</h3><input id="adminUser" autocomplete="username" placeholder="Admin username"/><input id="adminPass" type="password" autocomplete="current-password" placeholder="Admin password"/><button onclick="adminLogin()">Sign In</button><p id="loginStatus" style="font-size:13px;color:var(--muted)"></p></div>
+<div class="container">
+  <div class="card" id="adminLogin"><h3>Administrator Sign In</h3><input id="adminUser" autocomplete="username" placeholder="Admin username"/><input id="adminPass" type="password" autocomplete="current-password" placeholder="Admin password"/><button onclick="adminLogin()">Sign In</button><p id="loginStatus" style="font-size:13px;color:var(--muted)"></p></div>
   <div class="card">
     <h3>Groups</h3>
     <input id="gName" placeholder="Group name (e.g. Customers - Nairobi)"/>
@@ -37,6 +38,19 @@ button.outline{background:#fff;color:var(--primary);border:1px solid var(--prima
     <select id="cGroup"></select>
     <button onclick="createContact()">Add Contact</button>
     <table id="contacts"><tr><th>Name</th><th>Phone</th><th>Group</th><th>Archived</th><th>Actions</th></tr></table>
+  </div>
+  <div class="card">
+    <h3>Bulk Contact Import</h3>
+    <p style="color:var(--muted);font-size:13px">Upload a TXT or CSV file. Use one phone number per line, or CSV columns with phone/number and optional name. Kenyan numbers are normalized to +254 format. Existing and repeated numbers are skipped, not overwritten.</p>
+    <label for="importFile">TXT / CSV file</label><br/>
+    <input id="importFile" type="file" accept=".txt,.csv,text/plain,text/csv"/>
+    <label for="importGroup">Assign imported contacts to group</label><br/>
+    <select id="importGroup"></select>
+    <button class="outline" onclick="previewImport()">Preview File</button>
+    <p id="importSummary" style="font-size:13px;color:var(--muted)"></p>
+    <div style="overflow-x:auto"><table id="importPreview"><tr><th>Row</th><th>Name</th><th>Phone</th><th>Status</th></tr></table></div>
+    <button id="importButton" onclick="runImport()" disabled>Import Valid Contacts</button>
+    <p id="importStatus" role="status" style="font-size:13px"></p>
   </div>
   <div class="card">
     <h3>Device Binding</h3>
@@ -76,7 +90,7 @@ async function load(){
       gt.appendChild(tr);
       const o=document.createElement('option'); o.value=g.remoteId; o.textContent=g.name; gSel.appendChild(o);
     });
-    const ig=document.getElementById('importGroup');ig.innerHTML='<option value="">No group</option>';data.groups.filter(g=>!g.archived).forEach(g=>{const o=document.createElement('option');o.value=g.remoteId;o.textContent=g.name;ig.appendChild(o);});\n    const ct=document.getElementById('contacts');
+    const ig=document.getElementById('importGroup');ig.innerHTML='<option value="">No group</option>';data.groups.filter(g=>!g.archived).forEach(g=>{const o=document.createElement('option');o.value=g.remoteId;o.textContent=g.name;ig.appendChild(o);});\n    const ig=document.getElementById('importGroup');ig.innerHTML='<option value="">No group</option>';data.groups.filter(g=>!g.archived).forEach(g=>{const o=document.createElement('option');o.value=g.remoteId;o.textContent=g.name;ig.appendChild(o);});\n    const ct=document.getElementById('contacts');
     ct.innerHTML='<tr><th>Name</th><th>Phone</th><th>Group</th><th>Archived</th><th>Actions</th></tr>';
     data.contacts.forEach(c=>{
       const tr=document.createElement('tr'); if(c.archived) tr.className='archived';
@@ -175,5 +189,5 @@ async function saveHomepage(){
   document.getElementById('hpStatus').textContent='Saved — homepage updated';
   setTimeout(()=>document.getElementById('hpStatus').textContent='',2000);
 }
-load(); loadHomepageEditor(); setAdminState();
+load(); loadHomepageEditor(); setAdminState(); setAdminState();
 </script></body></html>
