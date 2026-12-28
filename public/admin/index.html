@@ -182,7 +182,8 @@ async function runImport(){
   try{
     const result=await api('/api/contacts/bulk-import',{method:'POST',body:JSON.stringify({groupRemoteId,contacts})});
     const previewRows=Array.from(document.querySelectorAll('#importPreview tr')).slice(1);
-    result.details.forEach(detail=>{const row=previewRows.find(tr=>tr.cells[0]&&Number(tr.cells[0].textContent)===Number(detail.row));if(row&&row.cells[3])row.cells[3].textContent=detail.status;});\n    document.getElementById('importStatus').textContent='Completed: '+result.imported+' imported, '+result.duplicates+' duplicates skipped, '+result.invalid+' invalid rows.';
+    result.details.forEach(detail=>{const row=previewRows.find(tr=>tr.cells[0]&&Number(tr.cells[0].textContent)===Number(detail.row));if(row&&row.cells[3])row.cells[3].textContent=detail.status;});
+    document.getElementById('importStatus').textContent='Completed: '+result.imported+' imported, '+result.duplicates+' duplicates skipped, '+result.invalid+' invalid rows.';
     await load();
   }catch(e){document.getElementById('importStatus').textContent='Import failed: '+e.message+' You can retry; existing numbers will be skipped.';}
   finally{button.disabled=false;button.textContent='Import Valid Contacts';}
