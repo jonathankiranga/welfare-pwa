@@ -160,13 +160,15 @@ function verify(req,res,next){
 }
 app.get('/api/contacts.json', async(req,res)=>{
   try{
-    const since=Number(req.query.since||0);
-    const [groups]=await pool.query('SELECT * FROM contact_groups WHERE updatedAt>?',[since]);
-    const [contacts]=await pool.query('SELECT * FROM contacts WHERE updatedAt>?',[since]);
+    // Full snapshot: Android must receive every contact and group on every pull.
+    // Do not filter by a client-supplied timestamp or sync checkpoint.
+    const [groups]=await pool.query('SELECT * FROM contact_groups ORDER BY remoteId');
+    const [contacts]=await pool.query('SELECT * FROM contacts ORDER BY remoteId');
     res.json({version:2, generatedAt:Date.now(), groups, contacts});
   }catch(e){
-    // DB not configured yet (empty start) — return empty so PWA doesn't 502
-    res.json({version:2, generatedAt:Date.now(), groups:[], contacts:[], warning:'DB not configured: set TIDB_* env vars. '+e.message});
+    console.error('contacts download failed:', e.message);
+    // Never report a database failure as a successful empty contact list.
+    res.status(503).json({version:2, error:'Contact data is temporarily unavailable. Please retry.'});
   }
 });
 app.post('/api/contacts/upsert', verify, async(req,res)=>{
