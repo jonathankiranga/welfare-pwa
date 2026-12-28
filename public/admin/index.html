@@ -139,18 +139,18 @@ function normalizeImportPhone(value){
   return '';
 }
 function parseImportText(text){
-  const lines=text.replace(/^\\uFEFF/,'').split(/\\r?\
-/).filter(line=>line.trim()!=='');
-  if(!lines.length)return [];
-  const first=lines[0].split(',').map(x=>x.trim().toLowerCase());
+  const lines=text.replace(/^\uFEFF/,'').split(/\r?\n/);
+  const firstLine=(lines.find(line=>line.trim()!=='')||'');
+  if(!firstLine)return [];
+  const first=firstLine.split(',').map(x=>x.trim().toLowerCase().replace(/^"|"$/g,''));
   const hasHeader=first.some(x=>['phone','phonenumber','number','mobile','telephone'].includes(x));
   const phoneIndex=hasHeader?Math.max(0,first.findIndex(x=>['phone','phonenumber','number','mobile','telephone'].includes(x))):0;
-  const nameIndex=hasHeader?first.findIndex(x=>['name','contact name'].includes(x)):(lines[0].includes(',')?1:-1);
-  return lines.slice(hasHeader?1:0).map((line,i)=>{
+  const nameIndex=hasHeader?first.findIndex(x=>['name','contact name'].includes(x)):(firstLine.includes(',')?1:-1);
+  const headerIndex=lines.indexOf(firstLine);
+  return lines.slice(headerIndex+(hasHeader?1:0)).map((line,i)=>{
     const cells=line.split(',').map(x=>x.trim().replace(/^"|"$/g,''));
-    const phone=cells[phoneIndex]||'';
-    return {rowNumber:i+(hasHeader?2:1),phoneNumber:phone,name:nameIndex>=0?(cells[nameIndex]||''):''};
-  });
+    return {rowNumber:headerIndex+i+(hasHeader?2:1),phoneNumber:cells[phoneIndex]||'',name:nameIndex>=0?(cells[nameIndex]||''):''};
+  }).filter(row=>row.phoneNumber.trim()!=='');
 }
 async function previewImport(){
   const file=document.getElementById('importFile').files[0];
@@ -183,7 +183,6 @@ async function runImport(){
     const result=await api('/api/contacts/bulk-import',{method:'POST',body:JSON.stringify({groupRemoteId,contacts})});
     document.getElementById('importStatus').textContent='Completed: '+result.imported+' imported, '+result.duplicates+' duplicates skipped, '+result.invalid+' invalid rows.';
     await load();
-    await previewImport();
   }catch(e){document.getElementById('importStatus').textContent='Import failed: '+e.message+' You can retry; existing numbers will be skipped.';}
   finally{button.disabled=false;button.textContent='Import Valid Contacts';}
 }
