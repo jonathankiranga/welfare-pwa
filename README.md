@@ -23,3 +23,16 @@ ADMIN_PASS=xxx
 AT_API_KEY=optional-for-otp-sms
 ```
 Run: `npm install && npm start`
+
+
+## Bulk contact import
+
+The Admin page supports TXT and CSV contact imports. TXT files contain one Kenyan phone number per line. CSV files use a `phone` (or `number`) column first and may include a `name` column. Numbers are normalized to `+254XXXXXXXXX`; repeated numbers in the file and numbers already stored in TiDB are skipped. Invalid rows are reported in the import summary. Imports are transactional, and a failed batch is rolled back.
+
+Configure these Render environment variables before using the Admin write functions:
+
+- `ADMIN_USER`: administrator login name.
+- `ADMIN_PASS`: administrator password.
+- `JWT_SECRET`: a private, randomly generated signing secret. Do not use the example value or `dev-secret`.
+
+After deployment, open `/admin/`, sign in, select a contact group (or leave “No group”), preview the file, and import.
