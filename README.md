@@ -1,11 +1,11 @@
 # Smarternow PWA — welfare.smarternowapps.co.ke
-Admin + API for contacts/groups. One-way fetch for Android, archive-only, device-lock (single APK).
+Admin + API for contacts/groups. One-way full-snapshot fetch for Android, archive-only contact management, and single-device binding.
 
 ## Stack
 - Node.js Express on Render
 - MySQL TiDB (`gateway01.ap-southeast-1.prod.aws.tidbcloud.com:4000`)
-- Endpoints: `POST /api/device/register`, `POST /api/device/request-otp`, `POST /api/device/transfer`, `GET /api/contacts.json?since=`, `POST /api/contacts/upsert`, `POST /api/contacts/archive`, `GET /health`
-- Admin at `/admin` (Basic Auth + OTP transfer UI)
+- Endpoints: `POST /api/device/register`, `POST /api/device/request-otp`, `POST /api/device/transfer`, `POST /api/admin/login`, `GET /api/contacts.json` (full snapshot), `POST /api/contacts/upsert`, `POST /api/contacts/bulk-import`, `POST /api/contacts/archive`, `GET /health`
+- Admin at `/admin` (administrator username/password login)
 
 ## Env
 ```
