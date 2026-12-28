@@ -22,7 +22,7 @@ button.outline{background:#fff;color:var(--primary);border:1px solid var(--prima
   <h1>Welfare Admin </h1>
   <p>Source of truth for contacts/groups. Archive toggle (soft delete). <a href="/" style="color:#fff;text-decoration:underline">← Home</a></p>
 </div>
-<div class="container">
+<div class="container">\n  <div class="card" id="adminLogin"><h3>Administrator Sign In</h3><input id="adminUser" autocomplete="username" placeholder="Admin username"/><input id="adminPass" type="password" autocomplete="current-password" placeholder="Admin password"/><button onclick="adminLogin()">Sign In</button><p id="loginStatus" style="font-size:13px;color:var(--muted)"></p></div>
   <div class="card">
     <h3>Groups</h3>
     <input id="gName" placeholder="Group name (e.g. Customers - Nairobi)"/>
@@ -76,7 +76,7 @@ async function load(){
       gt.appendChild(tr);
       const o=document.createElement('option'); o.value=g.remoteId; o.textContent=g.name; gSel.appendChild(o);
     });
-    const ct=document.getElementById('contacts');
+    const ig=document.getElementById('importGroup');ig.innerHTML='<option value="">No group</option>';data.groups.filter(g=>!g.archived).forEach(g=>{const o=document.createElement('option');o.value=g.remoteId;o.textContent=g.name;ig.appendChild(o);});\n    const ct=document.getElementById('contacts');
     ct.innerHTML='<tr><th>Name</th><th>Phone</th><th>Group</th><th>Archived</th><th>Actions</th></tr>';
     data.contacts.forEach(c=>{
       const tr=document.createElement('tr'); if(c.archived) tr.className='archived';
@@ -98,7 +98,64 @@ async function createContact(){
 }
 async function toggleGroup(id,arch){ try{ await api('/api/contacts/upsert',{method:'POST',body:JSON.stringify({groups:[{remoteId:id, archived: arch?0:1, updatedAt:Date.now()}], contacts:[]})}); load(); }catch(e){ alert('Failed: '+e.message); } }
 async function toggleContact(id,arch){ try{ await api('/api/contacts/archive',{method:'POST',body:JSON.stringify({remoteIds:[id], archived:!arch})}); load(); }catch(e){ alert('Failed: '+e.message); } }
-async function loadDevice(){
+
+let parsedImportRows=[];
+function normalizeImportPhone(value){
+  const digits=String(value||'').replace(/[^0-9]/g,'');
+  if(digits.length===12&&digits.startsWith('254'))return '+'+digits;
+  if(digits.length===10&&digits.startsWith('0'))return '+254'+digits.slice(1);
+  if(digits.length===9&&(digits.startsWith('7')||digits.startsWith('1')))return '+254'+digits;
+  return '';
+}
+function parseImportText(text){
+  const lines=text.replace(/^\\uFEFF/,'').split(/\\r?\\n/).filter(line=>line.trim()!=='');
+  if(!lines.length)return [];
+  const first=lines[0].split(',').map(x=>x.trim().toLowerCase());
+  const hasHeader=first.some(x=>['phone','phonenumber','number','mobile','telephone'].includes(x));
+  const phoneIndex=hasHeader?Math.max(0,first.findIndex(x=>['phone','phonenumber','number','mobile','telephone'].includes(x))):0;
+  const nameIndex=hasHeader?first.findIndex(x=>['name','contact name'].includes(x)):(lines[0].includes(',')?1:-1);
+  return lines.slice(hasHeader?1:0).map((line,i)=>{
+    const cells=line.split(',').map(x=>x.trim().replace(/^"|"$/g,''));
+    const phone=cells[phoneIndex]||'';
+    return {rowNumber:i+(hasHeader?2:1),phoneNumber:phone,name:nameIndex>=0?(cells[nameIndex]||''):''};
+  });
+}
+async function previewImport(){
+  const file=document.getElementById('importFile').files[0];
+  if(!file){alert('Choose a TXT or CSV file first.');return;}
+  const text=await file.text();
+  parsedImportRows=parseImportText(text);
+  const table=document.getElementById('importPreview');
+  table.innerHTML='<tr><th>Row</th><th>Name</th><th>Phone</th><th>Status</th></tr>';
+  const seen=new Set();let valid=0,duplicates=0,invalid=0;
+  parsedImportRows.forEach(row=>{
+    const normalized=normalizeImportPhone(row.phoneNumber);
+    let status='Invalid number';
+    if(normalized){if(seen.has(normalized)){status='Duplicate in file';duplicates++;}else{seen.add(normalized);status='Ready';valid++;}}
+    else invalid++;
+    const tr=document.createElement('tr');
+    [row.rowNumber,row.name||'(number used as name)',row.phoneNumber,status].forEach(value=>{const td=document.createElement('td');td.textContent=value;tr.appendChild(td);});
+    table.appendChild(tr);
+  });
+  document.getElementById('importSummary').textContent=parsedImportRows.length+' rows found · '+valid+' valid unique · '+duplicates+' repeated · '+invalid+' invalid';
+  document.getElementById('importButton').disabled=valid===0;
+  document.getElementById('importStatus').textContent='Review the preview before importing.';
+}
+async function runImport(){
+  if(!parsedImportRows.length)return;
+  const groupRemoteId=document.getElementById('importGroup').value||null;
+  const contacts=parsedImportRows.map(row=>({...row,phoneNumber:normalizeImportPhone(row.phoneNumber)})).filter(row=>row.phoneNumber);
+  if(!contacts.length)return;
+  const button=document.getElementById('importButton');button.disabled=true;button.textContent='Importing…';
+  try{
+    const result=await api('/api/contacts/bulk-import',{method:'POST',body:JSON.stringify({groupRemoteId,contacts})});
+    document.getElementById('importStatus').textContent='Completed: '+result.imported+' imported, '+result.duplicates+' duplicates skipped, '+result.invalid+' invalid rows.';
+    await load();
+    await previewImport();
+  }catch(e){document.getElementById('importStatus').textContent='Import failed: '+e.message+' You can retry; existing numbers will be skipped.';}
+  finally{button.disabled=false;button.textContent='Import Valid Contacts';}
+}
+\nasync function loadDevice(){
   try{
     const r=await api('/api/device/status'); document.getElementById('deviceStatus').innerText=JSON.stringify(r);
   }catch(e){ document.getElementById('deviceStatus').innerText='Device status: '+e.message; }
@@ -118,5 +175,5 @@ async function saveHomepage(){
   document.getElementById('hpStatus').textContent='Saved — homepage updated';
   setTimeout(()=>document.getElementById('hpStatus').textContent='',2000);
 }
-load(); loadHomepageEditor();
+load(); loadHomepageEditor(); setAdminState();
 </script></body></html>
