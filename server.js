@@ -185,8 +185,8 @@ function adminVerify(req,res,next){
 }
 app.post('/api/admin/login', async(req,res)=>{
   const {username,password}=req.body||{};
-  if(!process.env.ADMIN_USER || !process.env.ADMIN_PASS){
-    return res.status(503).json({error:'Admin login is not configured. Set ADMIN_USER and ADMIN_PASS on the hosting service.'});
+  if(!process.env.ADMIN_USER || !process.env.ADMIN_PASS || !process.env.JWT_SECRET || process.env.JWT_SECRET==='dev-secret'){
+    return res.status(503).json({error:'Admin login is not configured. Set ADMIN_USER, ADMIN_PASS and a private JWT_SECRET on the hosting service.'});
   }
   if(typeof username!=='string' || typeof password!=='string' ||
      username!==process.env.ADMIN_USER || password!==process.env.ADMIN_PASS){
@@ -241,10 +241,11 @@ app.post('/api/contacts/bulk-import', adminVerify, async(req,res)=>{
   const groupRemoteId=req.body?.groupRemoteId||null;
   if(rows.length===0) return res.status(400).json({error:'No contact rows supplied.'});
   if(rows.length>2000) return res.status(413).json({error:'Import is limited to 2,000 rows per request.'});
-  const connection=await pool.getConnection();
+  let connection;
   const result={received:rows.length, imported:0, duplicates:0, invalid:0, failed:0, details:[]};
   const seen=new Set();
   try{
+    connection=await pool.getConnection();
     await connection.beginTransaction();
     if(groupRemoteId){
       const [groups]=await connection.execute('SELECT remoteId FROM contact_groups WHERE remoteId=? AND archived=0',[groupRemoteId]);
@@ -298,7 +299,7 @@ app.post('/api/contacts/bulk-import', adminVerify, async(req,res)=>{
     try{await connection.rollback();}catch{}
     console.error('bulk contact import failed:',e.message);
     return res.status(500).json({error:'Import failed; no rows from this batch were committed.'});
-  }finally{connection.release();}
+  }finally{if(connection)connection.release();}
 });
 
 app.post('/api/contacts/archive', adminVerify, async(req,res)=>{
