@@ -185,7 +185,7 @@ function adminVerify(req,res,next){
 }
 app.post('/api/admin/login', async(req,res)=>{
   const {username,password}=req.body||{};
-  if(!process.env.ADMIN_USER || !process.env.ADMIN_PASS || !process.env.JWT_SECRET || process.env.JWT_SECRET==='dev-secret'){
+  if(!process.env.ADMIN_USER || !process.env.ADMIN_PASS || !process.env.JWT_SECRET || process.env.JWT_SECRET.length<32 || process.env.JWT_SECRET==='dev-secret'){
     return res.status(503).json({error:'Admin login is not configured. Set ADMIN_USER, ADMIN_PASS and a private JWT_SECRET on the hosting service.'});
   }
   if(typeof username!=='string' || typeof password!=='string' ||
