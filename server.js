@@ -4,11 +4,12 @@ import mysql from 'mysql2/promise';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import fs from 'fs';
+import { randomUUID } from 'crypto';
 import 'dotenv/config';
 
 const app = express();
 app.use(cors());
-app.use(express.json());
+app.use(express.json({limit:'2mb'}));
 app.use(express.static('public'));
 // favicon 204 to avoid 404 log noise
 app.get('/favicon.ico', (req,res)=> res.status(204).end());
@@ -171,7 +172,31 @@ app.get('/api/contacts.json', async(req,res)=>{
     res.status(503).json({version:2, error:'Contact data is temporarily unavailable. Please retry.'});
   }
 });
-app.post('/api/contacts/upsert', verify, async(req,res)=>{
+
+function adminVerify(req,res,next){
+  const token=req.header('X-Admin-Token');
+  try{
+    const payload=jwt.verify(token, process.env.JWT_SECRET || 'dev-secret');
+    if(payload.role!=='admin') throw new Error('Not an admin token');
+    return next();
+  }catch{
+    return res.status(401).json({error:'Admin login required. Please sign in again.'});
+  }
+}
+app.post('/api/admin/login', async(req,res)=>{
+  const {username,password}=req.body||{};
+  if(!process.env.ADMIN_USER || !process.env.ADMIN_PASS){
+    return res.status(503).json({error:'Admin login is not configured. Set ADMIN_USER and ADMIN_PASS on the hosting service.'});
+  }
+  if(typeof username!=='string' || typeof password!=='string' ||
+     username!==process.env.ADMIN_USER || password!==process.env.ADMIN_PASS){
+    return res.status(401).json({error:'Invalid username or password.'});
+  }
+  const token=jwt.sign({role:'admin',username},process.env.JWT_SECRET || 'dev-secret',{expiresIn:'12h'});
+  return res.json({token,expiresIn:43200});
+});
+
+app.post('/api/contacts/upsert', adminVerify, async(req,res)=>{
   try{
     const {groups=[], contacts=[]}=req.body; const now=Date.now();
     for(const g of groups){
@@ -210,7 +235,73 @@ app.post('/api/contacts/upsert', verify, async(req,res)=>{
     }
   }
 });
-app.post('/api/contacts/archive', verify, async(req,res)=>{
+
+app.post('/api/contacts/bulk-import', adminVerify, async(req,res)=>{
+  const rows=Array.isArray(req.body?.contacts)?req.body.contacts:[];
+  const groupRemoteId=req.body?.groupRemoteId||null;
+  if(rows.length===0) return res.status(400).json({error:'No contact rows supplied.'});
+  if(rows.length>2000) return res.status(413).json({error:'Import is limited to 2,000 rows per request.'});
+  const connection=await pool.getConnection();
+  const result={received:rows.length, imported:0, duplicates:0, invalid:0, failed:0, details:[]};
+  const seen=new Set();
+  try{
+    await connection.beginTransaction();
+    if(groupRemoteId){
+      const [groups]=await connection.execute('SELECT remoteId FROM contact_groups WHERE remoteId=? AND archived=0',[groupRemoteId]);
+      if(!groups.length){ await connection.rollback(); return res.status(400).json({error:'Selected group does not exist or is archived.'}); }
+    }
+    for(let i=0;i<rows.length;i++){
+      const row=rows[i]||{};
+      const raw=String(row.phoneNumber??'').trim();
+      const digits=raw.replace(/[^0-9]/g,'');
+      let phone='';
+      if(digits.startsWith('254') && digits.length===12) phone='+'+digits;
+      else if(digits.startsWith('0') && digits.length===10) phone='+254'+digits.slice(1);
+      else if((digits.startsWith('7')||digits.startsWith('1')) && digits.length===9) phone='+254'+digits;
+      if(!phone){
+        result.invalid++;
+        result.details.push({row:row.rowNumber??i+1,phone:raw,status:'invalid',reason:'Use a valid Kenyan mobile number (07…, 01…, 254… or +254…).'});
+        continue;
+      }
+      if(seen.has(phone)){
+        result.duplicates++;
+        result.details.push({row:row.rowNumber??i+1,phone,status:'duplicate',reason:'Repeated in this file.'});
+        continue;
+      }
+      seen.add(phone);
+      const [existing]=await connection.execute('SELECT remoteId FROM contacts WHERE phoneNumber=? LIMIT 1',[phone]);
+      if(existing.length){
+        result.duplicates++;
+        result.details.push({row:row.rowNumber??i+1,phone,status:'duplicate',reason:'Already exists in the contact list.'});
+        continue;
+      }
+      const name=String(row.name??'').trim()||phone;
+      try{
+        await connection.execute(
+          'INSERT INTO contacts (remoteId,name,phoneNumber,groupRemoteId,updatedAt,archived) VALUES (?,?,?,?,?,0)',
+          [randomUUID(),name,phone,groupRemoteId,Date.now()]
+        );
+        result.imported++;
+        result.details.push({row:row.rowNumber??i+1,phone,status:'imported'});
+      }catch(e){
+        if(e.code==='ER_DUP_ENTRY'){
+          result.duplicates++;
+          result.details.push({row:row.rowNumber??i+1,phone,status:'duplicate',reason:'Number already exists.'});
+        }else{
+          throw e;
+        }
+      }
+    }
+    await connection.commit();
+    return res.json(result);
+  }catch(e){
+    try{await connection.rollback();}catch{}
+    console.error('bulk contact import failed:',e.message);
+    return res.status(500).json({error:'Import failed; no rows from this batch were committed.'});
+  }finally{connection.release();}
+});
+
+app.post('/api/contacts/archive', adminVerify, async(req,res)=>{
   try{
     const {remoteIds=[], archived}=req.body;
     for(const id of remoteIds) await pool.query('UPDATE contacts SET archived=?, updatedAt=? WHERE remoteId=?',[archived?1:0, Date.now(), id]);
@@ -227,7 +318,7 @@ app.get('/api/site-content', async(req,res)=>{
     res.json(JSON.parse(rows[0].value));
   }catch(e){ res.json({title:'Smarternow Welfare', subtitle:'Private System — Staff Access Only', message:'This is a closed internal system.'}); }
 });
-app.post('/api/site-content', async(req,res)=>{
+app.post('/api/site-content', adminVerify, async(req,res)=>{
   const {title, subtitle, message}=req.body;
   if(!title) return res.status(400).json({error:'title required'});
   await pool.query(`REPLACE INTO site_content VALUES (?,?,?)`, ['homepage', JSON.stringify({title, subtitle, message}), Date.now()]);
