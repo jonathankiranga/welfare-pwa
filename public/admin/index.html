@@ -23,7 +23,17 @@ button.outline{background:#fff;color:var(--primary);border:1px solid var(--prima
   <p>Source of truth for contacts/groups. Archive toggle (soft delete). <a href="/" style="color:#fff;text-decoration:underline">← Home</a></p>
 </div>
 <div class="container">
-  <div class="card" id="adminLogin"><h3>Administrator Sign In</h3><input id="adminUser" autocomplete="username" placeholder="Admin username"/><input id="adminPass" type="password" autocomplete="current-password" placeholder="Admin password"/><button onclick="adminLogin()">Sign In</button><p id="loginStatus" style="font-size:13px;color:var(--muted)"></p></div>
+  <div class="card" id="adminLogin"><h3>Administrator Sign In</h3><input id="adminUser" autocomplete="username" placeholder="Admin username"/><input id="adminTenantSlug" autocomplete="organization" placeholder="Organisation code (optional)"/><input id="adminPass" type="password" autocomplete="current-password" placeholder="Admin password"/><button onclick="adminLogin()">Sign In</button><p id="loginStatus" style="font-size:13px;color:var(--muted)"></p></div>
+  <div class="card" id="platformTenantCard">
+    <h3>Create Organisation</h3>
+    <p style="color:var(--muted);font-size:13px">Platform administration. Create an isolated organisation and its first administrator.</p>
+    <input id="tenantName" placeholder="Organisation name"/>
+    <input id="tenantSlug" placeholder="Unique slug (e.g. kirinyaga-welfare)"/>
+    <input id="tenantAdminUser" placeholder="Administrator username"/>
+    <input id="tenantAdminPass" type="password" placeholder="Administrator password (12+ characters)"/>
+    <button onclick="createTenant()">Create Organisation</button>
+    <p id="tenantCreateStatus" style="font-size:13px"></p>
+  </div>
   <div class="card">
     <h3>Groups</h3>
     <input id="gName" placeholder="Group name (e.g. Customers - Nairobi)"/>
@@ -56,9 +66,20 @@ button.outline{background:#fff;color:var(--primary);border:1px solid var(--prima
     <h3>Device Binding</h3>
     <p id="deviceStatus">Loading…</p>
     <button class="outline" onclick="loadDevice()">Refresh</button>
+    <p style="color:var(--muted);font-size:13px">Tenant reassignment is a controlled reset. This revokes the selected device immediately. The user must then clear the app data on that phone before registering it with another organisation.</p>
+    <input id="deviceResetId" placeholder="Exact device ID to reset"/>
+    <button class="outline" onclick="resetDeviceBinding()">Revoke device binding for reset</button>
+    <p id="deviceResetStatus" style="font-size:13px"></p>
   </div>
-  <div class="card">
-    <h3>Homepage Content (Editable)</h3>
+  <div class="card" id="registrationCard">
+    <h3>Android Device Registration</h3>
+    <p style="color:var(--muted);font-size:13px">Generate a single-use code for an Android installation. The code is tied to this organisation and should be entered only on the intended phone.</p>
+    <button class="outline" onclick="createRegistrationCode()">Generate Registration Code</button>
+    <p id="registrationStatus" style="font-size:13px;word-break:break-all"></p>
+    <button id="revokeRegistrationButton" class="outline" style="display:none" onclick="revokeRegistrationCode()">Revoke Last Code</button>
+  </div>
+  <div class="card" id="homepageContentCard">
+    <h3>Homepage Content (Platform-wide)</h3>
     <p style="color:var(--muted);font-size:13px">Edit what shows on the closed homepage. Changes are live after Save.</p>
     <input id="hpTitle" placeholder="Title" style="width:100%"/>
     <input id="hpSubtitle" placeholder="Subtitle" style="width:100%"/>
@@ -69,17 +90,27 @@ button.outline{background:#fff;color:var(--primary);border:1px solid var(--prima
 </div>
 <script>
 let adminToken=sessionStorage.getItem('welfareAdminToken')||'';
-function setAdminState(){document.getElementById('adminLogin').style.display=adminToken?'none':'block';}
+let platformAdmin=sessionStorage.getItem('welfarePlatformAdmin')==='1';
+function setAdminState(){
+  const signedIn=!!adminToken;
+  document.getElementById('adminLogin').style.display=signedIn?'none':'block';
+  document.querySelectorAll('.container > .card').forEach(card=>{
+    if(card.id==='adminLogin')return;
+    if(card.id==='platformTenantCard'||card.id==='homepageContentCard')card.style.display=signedIn&&platformAdmin?'block':'none';
+    else card.style.display=signedIn&&!platformAdmin?'block':'none';
+  });
+}
 async function adminLogin(){
   const username=document.getElementById('adminUser').value.trim(),password=document.getElementById('adminPass').value;
   try{
-    const r=await fetch('/api/admin/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})});
+    const r=await fetch('/api/admin/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password,tenant_slug:document.getElementById('adminTenantSlug').value.trim()})});
     const j=await r.json();
     if(!r.ok)throw new Error(j.error||'Sign in failed');
-    adminToken=j.token;sessionStorage.setItem('welfareAdminToken',adminToken);
+    adminToken=j.token;platformAdmin=!!j.platform_admin;sessionStorage.setItem('welfareAdminToken',adminToken);sessionStorage.setItem('welfarePlatformAdmin',platformAdmin?'1':'0');
     document.getElementById('adminPass').value='';
     document.getElementById('loginStatus').textContent='Signed in.';
     setAdminState();
+    if(platformAdmin){loadHomepageEditor();}else{load();loadDevice();}
   }catch(e){document.getElementById('loginStatus').textContent=e.message;}
 }
 async function api(path, opts={}){
@@ -95,6 +126,7 @@ async function api(path, opts={}){
 }
 async function load(){
   setAdminState();
+  if(!adminToken||platformAdmin)return;
   try{
     const data=await api('/api/contacts.json');
     const gSel=document.getElementById('cGroup'); gSel.innerHTML='';
@@ -102,8 +134,12 @@ async function load(){
     gt.innerHTML='<tr><th>Name</th><th>Description</th><th>Archived</th><th>Actions</th></tr>';
     data.groups.forEach(g=>{
       const tr=document.createElement('tr'); if(g.archived) tr.className='archived';
-      tr.innerHTML=`<td>${g.name}</td><td>${g.description||''}</td><td>${g.archived?'Yes':''}</td><td><button onclick="toggleGroup('${g.remoteId}',${g.archived})">${g.archived?'Unarchive':'Archive'}</button></td>`;
-      gt.appendChild(tr);
+      const nameCell=document.createElement('td'); nameCell.textContent=g.name||''; tr.appendChild(nameCell);
+      const descCell=document.createElement('td'); descCell.textContent=g.description||''; tr.appendChild(descCell);
+      const archivedCell=document.createElement('td'); archivedCell.textContent=g.archived?'Yes':''; tr.appendChild(archivedCell);
+      const actionCell=document.createElement('td'); const action=document.createElement('button');
+      action.textContent=g.archived?'Unarchive':'Archive'; action.addEventListener('click',()=>toggleGroup(g.remoteId,!!g.archived));
+      actionCell.appendChild(action); tr.appendChild(actionCell); gt.appendChild(tr);
       const o=document.createElement('option'); o.value=g.remoteId; o.textContent=g.name; gSel.appendChild(o);
     });
     const ig=document.getElementById('importGroup');ig.innerHTML='<option value="">No group</option>';data.groups.filter(g=>!g.archived).forEach(g=>{const o=document.createElement('option');o.value=g.remoteId;o.textContent=g.name;ig.appendChild(o);});
@@ -112,10 +148,15 @@ async function load(){
     data.contacts.forEach(c=>{
       const tr=document.createElement('tr'); if(c.archived) tr.className='archived';
       const gName=(data.groups.find(g=>g.remoteId===c.groupRemoteId)||{}).name||'';
-      tr.innerHTML=`<td>${c.name}</td><td>${c.phoneNumber}</td><td>${gName}</td><td>${c.archived?'Yes':''}</td><td><button onclick="toggleContact('${c.remoteId}',${c.archived})">${c.archived?'Unarchive':'Archive'}</button></td>`;
-      ct.appendChild(tr);
+      const nameCell=document.createElement('td'); nameCell.textContent=c.name||''; tr.appendChild(nameCell);
+      const phoneCell=document.createElement('td'); phoneCell.textContent=c.phoneNumber||''; tr.appendChild(phoneCell);
+      const groupCell=document.createElement('td'); groupCell.textContent=gName; tr.appendChild(groupCell);
+      const archivedCell=document.createElement('td'); archivedCell.textContent=c.archived?'Yes':''; tr.appendChild(archivedCell);
+      const actionCell=document.createElement('td'); const action=document.createElement('button');
+      action.textContent=c.archived?'Unarchive':'Archive'; action.addEventListener('click',()=>toggleContact(c.remoteId,!!c.archived));
+      actionCell.appendChild(action); tr.appendChild(actionCell); ct.appendChild(tr);
     });
-  }catch(e){ document.body.innerHTML+='<p style="color:#B71C1C;padding:16px;background:#FFEBEE;border-radius:12px">Load failed: '+e.message+'</p>';}
+  }catch(e){ const error=document.createElement('p'); error.style.cssText='color:#B71C1C;padding:16px;background:#FFEBEE;border-radius:12px'; error.textContent='Load failed: '+e.message; document.querySelector('.container').appendChild(error);}
 }
 async function createGroup(){
   const name=document.getElementById('gName').value.trim(), desc=document.getElementById('gDesc').value.trim();
@@ -130,6 +171,7 @@ async function createContact(){
 async function toggleGroup(id,arch){ try{ await api('/api/contacts/upsert',{method:'POST',body:JSON.stringify({groups:[{remoteId:id, archived: arch?0:1, updatedAt:Date.now()}], contacts:[]})}); load(); }catch(e){ alert('Failed: '+e.message); } }
 async function toggleContact(id,arch){ try{ await api('/api/contacts/archive',{method:'POST',body:JSON.stringify({remoteIds:[id], archived:!arch})}); load(); }catch(e){ alert('Failed: '+e.message); } }
 
+let lastRegistrationCodeId='';
 let parsedImportRows=[];
 function normalizeImportPhone(value){
   const digits=String(value||'').replace(/[^0-9]/g,'');
@@ -189,12 +231,53 @@ async function runImport(){
   finally{button.disabled=false;button.textContent='Import Valid Contacts';}
 }
 
+async function resetDeviceBinding(){
+  const deviceId=document.getElementById('deviceResetId').value.trim();
+  const status=document.getElementById('deviceResetStatus');
+  if(!deviceId){status.textContent='Enter the exact device ID first.';return;}
+  if(!confirm('This immediately revokes the device token. The phone must have its app data cleared before it can register to another organisation. Continue?'))return;
+  status.textContent='Revoking…';
+  try{
+    const result=await api('/api/tenant/device/reset',{method:'POST',body:JSON.stringify({device_id:deviceId})});
+    status.textContent=result.message||'Binding revoked. Clear app data on that phone before registering it again.';
+    loadDevice();
+  }catch(e){status.textContent='Reset failed: '+e.message;}
+}
+async function createTenant(){
+  const status=document.getElementById('tenantCreateStatus');status.textContent='Creating…';
+  try{
+    const result=await api('/api/tenants',{method:'POST',body:JSON.stringify({name:document.getElementById('tenantName').value.trim(),slug:document.getElementById('tenantSlug').value.trim(),admin_username:document.getElementById('tenantAdminUser').value.trim(),admin_password:document.getElementById('tenantAdminPass').value})});
+    status.textContent='Created '+result.tenant.name+'. Administrator: '+result.administrator.username+'. The administrator can now sign in using their credentials.';
+    document.getElementById('tenantAdminPass').value='';
+  }catch(e){status.textContent='Creation failed: '+e.message;}
+}
+async function createRegistrationCode(){
+  const status=document.getElementById('registrationStatus');
+  status.textContent='Generating…';
+  try{
+    const result=await api('/api/tenant/registration-code',{method:'POST',body:JSON.stringify({maxUses:1,expiresInMs:86400000})});
+    lastRegistrationCodeId=result.code_id;
+    document.getElementById('revokeRegistrationButton').style.display='inline-block';
+    status.textContent='Organisation: '+result.tenant.name+' · Expires: '+new Date(result.expires_at).toLocaleString()+' · Code: '+result.registration_code+' · Enter this code in the Android app during registration.';
+  }catch(e){status.textContent='Could not generate code: '+e.message;}
+}
+async function revokeRegistrationCode(){
+  if(!lastRegistrationCodeId)return;
+  try{
+    await api('/api/tenant/registration-code/revoke',{method:'POST',body:JSON.stringify({code_id:lastRegistrationCodeId})});
+    document.getElementById('registrationStatus').textContent='The last registration code has been revoked.';
+    document.getElementById('revokeRegistrationButton').style.display='none';
+    lastRegistrationCodeId='';
+  }catch(e){document.getElementById('registrationStatus').textContent='Could not revoke code: '+e.message;}
+}
 async function loadDevice(){
+  if(!adminToken||platformAdmin)return;
   try{
     const r=await api('/api/device/status'); document.getElementById('deviceStatus').innerText=JSON.stringify(r);
   }catch(e){ document.getElementById('deviceStatus').innerText='Device status: '+e.message; }
 }
 async function loadHomepageEditor(){
+  if(!adminToken||!platformAdmin)return;
   try{
     const j=await api('/api/site-content');
     document.getElementById('hpTitle').value=j.title||'';
