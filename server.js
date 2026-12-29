@@ -4,7 +4,7 @@ import mysql from 'mysql2/promise';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import fs from 'fs';
-import { randomUUID, createHash, randomBytes } from 'crypto';
+import { randomUUID, createHash, randomBytes, randomInt } from 'crypto';
 import 'dotenv/config';
 
 const app = express();
@@ -175,7 +175,7 @@ app.post('/api/device/register', async(req,res)=>{
 
 app.post('/api/device/request-otp', async(req,res)=>{
   const apiKey='welfare'; const {device_id}=req.body;
-  const otp=Math.floor(100000+Math.random()*900000).toString();
+  const otp=randomInt(100000,1000000).toString();
   const hash=await bcrypt.hash(otp,10);
   await pool.query('REPLACE INTO otp_challenges VALUES (?,?,?,?)',[apiKey,hash,Date.now()+300000,0]);
   console.log(`[OTP for ${apiKey}] ${otp}`);
@@ -204,8 +204,17 @@ app.post('/api/device/transfer', async(req,res)=>{
   const connection=await pool.getConnection();
   try{
     await connection.beginTransaction();
+    const [priorBindings]=await connection.execute('SELECT binding_id,tenant_id FROM tenant_device_bindings WHERE device_id=? LIMIT 1 FOR UPDATE',[device_id]);
+    if(priorBindings.length && priorBindings[0].tenant_id!==tenantId){
+      await connection.rollback();
+      return res.status(409).json({code:'DEVICE_BOUND_TO_OTHER_TENANT',error:'This installation was previously assigned to another organisation. A separately authorised tenant reset is required.'});
+    }
     await connection.execute("UPDATE tenant_device_bindings SET status='revoked' WHERE tenant_id=? AND status='active'",[tenantId]);
-    await connection.execute("INSERT INTO tenant_device_bindings (binding_id,tenant_id,device_id,device_token_hash,status,bound_at,last_seen) VALUES (?,?,?,?,?,?,?)",[bindingId,tenantId,device_id,hashToken(token),'active',now,now]);
+    if(priorBindings.length){
+      await connection.execute("UPDATE tenant_device_bindings SET binding_id=?,device_token_hash=?,status='active',bound_at=?,last_seen=? WHERE device_id=? AND tenant_id=?",[bindingId,hashToken(token),now,now,device_id,tenantId]);
+    }else{
+      await connection.execute("INSERT INTO tenant_device_bindings (binding_id,tenant_id,device_id,device_token_hash,status,bound_at,last_seen) VALUES (?,?,?,?,?,?,?)",[bindingId,tenantId,device_id,hashToken(token),'active',now,now]);
+    }
     await connection.execute('UPDATE device_bindings SET bound_device_id=?,device_token=?,bound_at=?,last_seen=? WHERE api_key=?',[device_id,token,now,now,apiKey]);
     await connection.execute('DELETE FROM otp_challenges WHERE api_key=?',[apiKey]);
     await connection.commit();
