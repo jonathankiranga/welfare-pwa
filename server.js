@@ -419,12 +419,22 @@ app.post('/api/tenants', platformAdminVerify, async(req,res)=>{
 
 app.post('/api/tenant/registration-code', adminVerify, async(req,res)=>{
   try{
-    const code=randomBytes(24).toString('base64url'), now=Date.now();
+    const code=randomBytes(24).toString('base64url'), codeId=randomUUID(), now=Date.now();
     const expiresInMs=Math.min(Math.max(Number(req.body?.expiresInMs)||86400000,60000),604800000);
     const maxUses=Math.min(Math.max(Number(req.body?.maxUses)||1,1),50);
-    await pool.query('INSERT INTO tenant_registration_codes (code_id,tenant_id,code_hash,expires_at,max_uses,uses,revoked,created_at) VALUES (?,?,?,?,?,0,0,?)',[randomUUID(),req.tenant.tenantId,hashToken(code),now+expiresInMs,maxUses,now]);
-    return res.json({registration_code:code,expires_at:now+expiresInMs,max_uses:maxUses,tenant:{id:req.tenant.tenantId,name:req.tenant.tenantName}});
+    await pool.query('INSERT INTO tenant_registration_codes (code_id,tenant_id,code_hash,expires_at,max_uses,uses,revoked,created_at) VALUES (?,?,?,?,?,0,0,?)',[codeId,req.tenant.tenantId,hashToken(code),now+expiresInMs,maxUses,now]);
+    return res.json({code_id:codeId,registration_code:code,expires_at:now+expiresInMs,max_uses:maxUses,tenant:{id:req.tenant.tenantId,name:req.tenant.tenantName}});
   }catch(e){console.error('registration code creation failed:',e.message);return res.status(500).json({error:'Could not create a device registration code.'});}
+});
+
+app.post('/api/tenant/registration-code/revoke', adminVerify, async(req,res)=>{
+  const codeId=String(req.body?.code_id||'').trim();
+  if(!codeId) return res.status(400).json({error:'code_id is required.'});
+  try{
+    const [result]=await pool.query('UPDATE tenant_registration_codes SET revoked=1 WHERE code_id=? AND tenant_id=?',[codeId,req.tenant.tenantId]);
+    if(!result.affectedRows) return res.status(404).json({error:'Registration code was not found for this organisation.'});
+    return res.json({ok:true});
+  }catch(e){console.error('registration code revoke failed:',e.message);return res.status(500).json({error:'Could not revoke registration code.'});}
 });
 
 app.post('/api/site-content', adminVerify, async(req,res)=>{
