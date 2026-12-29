@@ -193,7 +193,7 @@ app.post('/api/device/request-otp', async(req,res)=>{
 });
 
 app.post('/api/device/transfer', async(req,res)=>{
-  if(!process.env.JWT_SECRET||process.env.JWT_SECRET.length<32||process.env.JWT_SECRET==='dev-secret') return res.status(503).json({error:'Device recovery is not configured. Set a private JWT_SECRET on the hosting service.'});
+  if(!isJwtConfigured()) return res.status(503).json({error:'Device recovery is not configured. Set a private JWT_SECRET on the hosting service.'});
   const apiKey='welfare'; const {device_id,otp}=req.body||{};
   if(typeof device_id!=='string'||!device_id.trim()||device_id.length>128||typeof otp!=='string')
     return res.status(400).json({error:'device_id and otp are required.'});
