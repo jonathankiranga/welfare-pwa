@@ -121,7 +121,7 @@ async function api(path, opts={}){
 }
 async function load(){
   setAdminState();
-  if(!adminToken)return;
+  if(!adminToken||platformAdmin)return;
   try{
     const data=await api('/api/contacts.json');
     const gSel=document.getElementById('cGroup'); gSel.innerHTML='';
@@ -233,11 +233,13 @@ async function createRegistrationCode(){
   }catch(e){status.textContent='Could not generate code: '+e.message;}
 }
 async function loadDevice(){
+  if(!adminToken||platformAdmin)return;
   try{
     const r=await api('/api/device/status'); document.getElementById('deviceStatus').innerText=JSON.stringify(r);
   }catch(e){ document.getElementById('deviceStatus').innerText='Device status: '+e.message; }
 }
 async function loadHomepageEditor(){
+  if(!adminToken||platformAdmin)return;
   try{
     const j=await api('/api/site-content');
     document.getElementById('hpTitle').value=j.title||'';
