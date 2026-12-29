@@ -449,8 +449,18 @@ app.post('/api/site-content', adminVerify, async(req,res)=>{
 });
 
 app.get('/health', async(_,res)=>{
-  try{ await pool.query('SELECT 1'); res.json({ok:true, db:true}); }
-  catch(e){ res.json({ok:true, db:false, warning:'DB not configured: set TIDB_* env vars. '+e.message}); }
+  try{
+    await pool.query('SELECT 1');
+    await pool.query('SELECT tenant_id FROM tenants LIMIT 0');
+    await pool.query('SELECT tenant_id FROM contact_groups LIMIT 0');
+    await pool.query('SELECT tenant_id FROM contacts LIMIT 0');
+    await pool.query('SELECT binding_id FROM tenant_device_bindings LIMIT 0');
+    res.json({ok:true,db:true,tenant_schema:true});
+  }catch(e){
+    const tenantSchemaError=/tenant|unknown column|doesn't exist|does not exist/i.test(e.message);
+    if(tenantSchemaError) return res.status(503).json({ok:false,db:true,tenant_schema:false,warning:'The multi-tenant database migration has not been applied or is incomplete.'});
+    return res.status(503).json({ok:false,db:false,warning:'Database is unavailable. Check TIDB_* configuration.'});
+  }
 });
 
 app.listen(process.env.PORT||3000, ()=> console.log('PWA API on :'+(process.env.PORT||3000)+' -> welfare.smarternowapps.co.ke'));
