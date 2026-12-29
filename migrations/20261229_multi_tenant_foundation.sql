@@ -66,7 +66,7 @@ SET tenant_id = '00000000-0000-4000-8000-000000000001'
 WHERE tenant_id IS NULL;
 
 UPDATE contacts
-SET tenant_id = @kiriiti_tenant_id
+SET tenant_id = '00000000-0000-4000-8000-000000000001'
 WHERE tenant_id IS NULL;
 
 -- Retain remoteId as the existing primary key. The tenant-aware indexes
@@ -104,7 +104,7 @@ CREATE TABLE IF NOT EXISTS tenant_device_bindings (
 INSERT INTO tenant_device_bindings
   (binding_id, tenant_id, device_id, device_token_hash, status, bound_at, last_seen)
 SELECT
-  UUID(), @kiriiti_tenant_id, db.bound_device_id, SHA2(db.device_token, 256),
+  UUID(), '00000000-0000-4000-8000-000000000001', db.bound_device_id, SHA2(db.device_token, 256),
   'active', COALESCE(db.bound_at, 0), COALESCE(db.last_seen, 0)
 FROM device_bindings db
 WHERE db.bound_device_id IS NOT NULL
@@ -112,7 +112,7 @@ WHERE db.bound_device_id IS NOT NULL
   AND db.device_token <> ''
   AND NOT EXISTS (
     SELECT 1 FROM tenant_device_bindings tdb
-    WHERE tdb.tenant_id = @kiriiti_tenant_id
+    WHERE tdb.tenant_id = '00000000-0000-4000-8000-000000000001'
       AND tdb.device_id = db.bound_device_id
   );
 
