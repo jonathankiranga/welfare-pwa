@@ -100,9 +100,11 @@ async function initDb() {
 await initDb();
 
 // Tenant context is always resolved from a verified admin session or device token.
-const jwtSecret = () => process.env.JWT_SECRET || 'dev-secret';
+const jwtSecret = () => process.env.JWT_SECRET || '';
+const isJwtConfigured = () => !!process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 32 && process.env.JWT_SECRET !== 'dev-secret';
 const hashToken = token => createHash('sha256').update(String(token)).digest('hex');
 async function resolveTenantContext(req) {
+  if (!isJwtConfigured()) return null;
   const adminToken = req.header('X-Admin-Token');
   if (adminToken) {
     let p; try { p = jwt.verify(adminToken, jwtSecret()); } catch { return null; }
@@ -128,6 +130,7 @@ function tenantAuth(adminOnly=false) {
 const adminVerify = tenantAuth(true);
 function platformAdminVerify(req,res,next){
   try{
+    if(!isJwtConfigured()) throw new Error('JWT secret is not configured');
     const p=jwt.verify(req.header('X-Admin-Token'),jwtSecret());
     if(p.role!=='platform_admin') throw new Error('Not a platform administrator');
     req.platformAdmin={username:p.username};
@@ -136,7 +139,7 @@ function platformAdminVerify(req,res,next){
 }
 // --- device lock + self-service OTP ---
 app.post('/api/device/register', async(req,res)=>{
-  if(!process.env.JWT_SECRET||process.env.JWT_SECRET.length<32||process.env.JWT_SECRET==='dev-secret') return res.status(503).json({error:'Device registration is not configured. Set a private JWT_SECRET on the hosting service.'});
+  if(!isJwtConfigured()) return res.status(503).json({error:'Device registration is not configured. Set a private JWT_SECRET on the hosting service.'});
   const {device_id,registration_code}=req.body||{};
   if(typeof device_id!=='string'||!device_id.trim()||device_id.length>128)
     return res.status(400).json({error:'A valid device_id is required.'});
@@ -242,7 +245,7 @@ app.get('/api/contacts.json', tenantAuth(false), async(req,res)=>{
 app.post('/api/admin/login', async(req,res)=>{
   const {username,password}=req.body||{};
   const tenantSlug=String(req.body?.tenant_slug||'').trim().toLowerCase();
-  if(!process.env.JWT_SECRET || process.env.JWT_SECRET.length<32 || process.env.JWT_SECRET==='dev-secret')
+  if(!isJwtConfigured())
     return res.status(503).json({error:'Admin login is not configured. Set a private JWT_SECRET on the hosting service.'});
   if(typeof username!=='string'||typeof password!=='string'||!username||!password)
     return res.status(400).json({error:'Username and password are required.'});
