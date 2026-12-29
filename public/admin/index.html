@@ -78,8 +78,8 @@ button.outline{background:#fff;color:var(--primary);border:1px solid var(--prima
     <p id="registrationStatus" style="font-size:13px;word-break:break-all"></p>
     <button id="revokeRegistrationButton" class="outline" style="display:none" onclick="revokeRegistrationCode()">Revoke Last Code</button>
   </div>
-  <div class="card">
-    <h3>Homepage Content (Editable)</h3>
+  <div class="card" id="homepageContentCard">
+    <h3>Homepage Content (Platform-wide)</h3>
     <p style="color:var(--muted);font-size:13px">Edit what shows on the closed homepage. Changes are live after Save.</p>
     <input id="hpTitle" placeholder="Title" style="width:100%"/>
     <input id="hpSubtitle" placeholder="Subtitle" style="width:100%"/>
@@ -96,7 +96,7 @@ function setAdminState(){
   document.getElementById('adminLogin').style.display=signedIn?'none':'block';
   document.querySelectorAll('.container > .card').forEach(card=>{
     if(card.id==='adminLogin')return;
-    if(card.id==='platformTenantCard')card.style.display=signedIn&&platformAdmin?'block':'none';
+    if(card.id==='platformTenantCard'||card.id==='homepageContentCard')card.style.display=signedIn&&platformAdmin?'block':'none';
     else card.style.display=signedIn&&!platformAdmin?'block':'none';
   });
 }
@@ -110,7 +110,7 @@ async function adminLogin(){
     document.getElementById('adminPass').value='';
     document.getElementById('loginStatus').textContent='Signed in.';
     setAdminState();
-    if(!platformAdmin){load();loadHomepageEditor();loadDevice();}
+    if(platformAdmin){loadHomepageEditor();}else{load();loadDevice();}
   }catch(e){document.getElementById('loginStatus').textContent=e.message;}
 }
 async function api(path, opts={}){
@@ -277,7 +277,7 @@ async function loadDevice(){
   }catch(e){ document.getElementById('deviceStatus').innerText='Device status: '+e.message; }
 }
 async function loadHomepageEditor(){
-  if(!adminToken||platformAdmin)return;
+  if(!adminToken||!platformAdmin)return;
   try{
     const j=await api('/api/site-content');
     document.getElementById('hpTitle').value=j.title||'';
