@@ -147,8 +147,9 @@ app.post('/api/device/register', async(req,res)=>{
     if(!registration_code){
       const [legacy]=await pool.query("SELECT device_token FROM device_bindings WHERE api_key='welfare' AND bound_device_id=? LIMIT 1",[device_id]);
       if(legacy.length){
-        const [tenantRows]=await pool.query("SELECT tenant_id,name FROM tenants WHERE slug='kiriiti' AND status='active' LIMIT 1");
-        if(!tenantRows.length) return res.status(503).json({error:'Original organisation tenant is not provisioned.'});
+        const tokenHash=hashToken(legacy[0].device_token);
+        const [tenantRows]=await pool.query("SELECT t.tenant_id,t.name FROM tenant_device_bindings b JOIN tenants t ON t.tenant_id=b.tenant_id WHERE b.device_id=? AND b.device_token_hash=? AND b.status='active' AND t.status='active' LIMIT 1",[device_id,tokenHash]);
+        if(!tenantRows.length) return res.status(403).json({error:'This installation has no active organisation binding. Ask the administrator to issue a new registration code.'});
         return res.json({device_token:legacy[0].device_token,bound:true,legacy_binding:true,tenant:{id:tenantRows[0].tenant_id,name:tenantRows[0].name}});
       }
       return res.status(400).json({code:'REGISTRATION_CODE_REQUIRED',error:'Ask your organisation administrator for a device registration code.'});
