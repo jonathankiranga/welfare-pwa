@@ -56,7 +56,7 @@ password hashes in `tenant_admins` and authenticate into their own tenant.
 ### Database migration
 
 1. Back up TiDB and verify that the backup can be restored.
-2. Apply `migrations/001_multi_tenant_foundation.sql` to a staging copy first.
+2. Apply `migrations/20261229_multi_tenant_foundation.sql` to a staging copy first.
 3. Verify the post-migration queries at the bottom of that SQL file. Existing groups,
    contacts and the currently bound device must be assigned to the `kiriiti` tenant.
 4. Deploy the tenant-aware PWA code only after migration verification.
