@@ -1,10 +1,10 @@
-# Smarternow PWA — welfare.smarternowapps.co.ke
-Admin + API for contacts/groups. One-way full-snapshot fetch for Android, archive-only contact management, and single-device binding.
+# Welfare PWA — welfare.smarternowapps.co.ke
+Multi-tenant organisation administration and API for contacts/groups. Tenant-scoped full snapshots, contact updates from registered Android devices, PWA-managed groups, and one-tenant-per-installation device binding.
 
 ## Stack
 - Node.js Express on Render
 - MySQL TiDB (`gateway01.ap-southeast-1.prod.aws.tidbcloud.com:4000`)
-- Endpoints: `POST /api/device/register`, `POST /api/device/request-otp`, `POST /api/device/transfer`, `POST /api/admin/login`, `GET /api/contacts.json` (full snapshot), `POST /api/contacts/upsert`, `POST /api/contacts/bulk-import`, `POST /api/contacts/archive`, `GET /health`
+- Endpoints: `POST /api/admin/login`, `POST /api/tenants` (platform administrator), `POST /api/tenant/registration-code`, `POST /api/tenant/registration-code/revoke`, `POST /api/device/register`, `POST /api/device/request-otp`, `POST /api/device/transfer`, `GET /api/device/status`, `GET /api/contacts.json` (tenant-scoped full snapshot), `POST /api/contacts/upsert` (tenant admin or contact-only device writes), `POST /api/contacts/bulk-import`, `POST /api/contacts/archive`, `GET /health`
 - Admin at `/admin` (administrator username/password login)
 
 ## Env
@@ -72,8 +72,10 @@ snapshot, contact writes and recovery workflow have been verified.
 ### Important compatibility boundary
 
 The full-snapshot endpoint remains `GET /api/contacts.json` and continues to return all
-contacts and groups on every pull, but now requires either a tenant administrator session
-or a registered device token. The tenant metadata is returned alongside the existing
+contacts and groups for the authenticated tenant on every pull. It requires either a tenant
+administrator session or a registered device token. Registered devices can update contacts
+through the existing upsert route but cannot create or modify group records; groups remain
+managed by the PWA. The tenant metadata is returned alongside the existing
 `version`, `generatedAt`, `groups` and `contacts` fields.
 
 The Android application must be updated to collect the registration code, persist the
