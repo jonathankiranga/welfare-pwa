@@ -135,9 +135,8 @@ function platformAdminVerify(req,res,next){
   }catch{return res.status(401).json({error:'Platform administrator sign-in required.'});}
 }
 // --- device lock + self-service OTP ---
-function signToken(device_id, api_key){ return jwt.sign({device_id, api_key}, process.env.JWT_SECRET || 'dev-secret', {expiresIn:'365d'}); }
-
 app.post('/api/device/register', async(req,res)=>{
+  if(!process.env.JWT_SECRET||process.env.JWT_SECRET.length<32||process.env.JWT_SECRET==='dev-secret') return res.status(503).json({error:'Device registration is not configured. Set a private JWT_SECRET on the hosting service.'});
   const {device_id,registration_code}=req.body||{};
   if(typeof device_id!=='string'||!device_id.trim()||device_id.length>128)
     return res.status(400).json({error:'A valid device_id is required.'});
@@ -191,6 +190,7 @@ app.post('/api/device/request-otp', async(req,res)=>{
 });
 
 app.post('/api/device/transfer', async(req,res)=>{
+  if(!process.env.JWT_SECRET||process.env.JWT_SECRET.length<32||process.env.JWT_SECRET==='dev-secret') return res.status(503).json({error:'Device recovery is not configured. Set a private JWT_SECRET on the hosting service.'});
   const apiKey='welfare'; const {device_id,otp}=req.body||{};
   if(typeof device_id!=='string'||!device_id.trim()||device_id.length>128||typeof otp!=='string')
     return res.status(400).json({error:'device_id and otp are required.'});
@@ -230,12 +230,6 @@ app.get('/api/device/status', adminVerify, async(req,res)=>{
 });
 
  // --- contacts/groups (archive only) ---
-function verify(req,res,next){
-  const token=req.header('X-Device-Token')||req.header('X-API-Key');
-  try{ jwt.verify(token, process.env.JWT_SECRET||'dev-secret'); return next(); }catch{
-    return res.status(401).json({error:'Invalid or missing device token. Register your device first.'});
-  }
-}
 app.get('/api/contacts.json', tenantAuth(false), async(req,res)=>{
   try{
     // Preserve the full-snapshot contract; tenant scope comes only from verified credentials.
