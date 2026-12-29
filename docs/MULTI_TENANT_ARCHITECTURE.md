@@ -1,6 +1,6 @@
 # Multi-Tenant Design: One Tenant per Android Installation
 
-**Status:** Design proposal for implementation  
+**Status:** Implementation in progress; draft PRs #3 (PWA) and #10 (Android). Not merged or deployed. The TiDB migration has not been run.  
 **Repositories:** `jonathankiranga/welfare-pwa` and `jonathankiranga/welfare-android`  
 **PWA target:** `main`  
 **Android target:** `Kiriti`
