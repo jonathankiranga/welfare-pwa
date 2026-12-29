@@ -150,7 +150,9 @@ app.post('/api/device/register', async(req,res)=>{
       const [existing]=await pool.query('SELECT tenant_id FROM tenant_device_bindings WHERE device_id=? LIMIT 1',[device_id]);
       if(existing.length){
         const sameTenant=existing[0].tenant_id===codes[0].tenant_id;
-        return res.status(409).json({code:sameTenant?'DEVICE_ALREADY_BOUND':'DEVICE_BOUND_TO_OTHER_TENANT',error:sameTenant?'This installation is already registered to this organisation.':'This installation is already assigned to another organisation.'});
+        const [owner]=await pool.query('SELECT slug FROM tenants WHERE tenant_id=? LIMIT 1',[existing[0].tenant_id]);
+        const canRequestOtp=sameTenant&&owner.length>0&&owner[0].slug==='kiriiti';
+        return res.status(409).json({code:sameTenant?'DEVICE_ALREADY_BOUND':'DEVICE_BOUND_TO_OTHER_TENANT',canRequestOtp,error:sameTenant?'This installation is already registered to this organisation.':'This installation is already assigned to another organisation.'});
       }
       return res.json({valid:true,tenant:{id:codes[0].tenant_id,name:codes[0].name}});
     }
