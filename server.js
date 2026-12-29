@@ -465,7 +465,7 @@ app.post('/api/tenant/registration-code/revoke', adminVerify, async(req,res)=>{
   }catch(e){console.error('registration code revoke failed:',e.message);return res.status(500).json({error:'Could not revoke registration code.'});}
 });
 
-app.post('/api/site-content', adminVerify, async(req,res)=>{
+app.post('/api/site-content', platformAdminVerify, async(req,res)=>{
   const {title, subtitle, message}=req.body;
   if(!title) return res.status(400).json({error:'title required'});
   await pool.query(`REPLACE INTO site_content VALUES (?,?,?)`, ['homepage', JSON.stringify({title, subtitle, message}), Date.now()]);
