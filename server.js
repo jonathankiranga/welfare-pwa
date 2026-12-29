@@ -4,7 +4,7 @@ import mysql from 'mysql2/promise';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import fs from 'fs';
-import { randomUUID } from 'crypto';
+import { randomUUID, createHash, randomBytes } from 'crypto';
 import 'dotenv/config';
 
 const app = express();
@@ -99,6 +99,33 @@ async function initDb() {
 }
 await initDb();
 
+// Tenant context is always resolved from a verified admin session or device token.
+const jwtSecret = () => process.env.JWT_SECRET || 'dev-secret';
+const hashToken = token => createHash('sha256').update(String(token)).digest('hex');
+async function resolveTenantContext(req) {
+  const adminToken = req.header('X-Admin-Token');
+  if (adminToken) {
+    let p; try { p = jwt.verify(adminToken, jwtSecret()); } catch { return null; }
+    if (p.role !== 'admin' || !p.tenant_id) return null;
+    const [rows] = await pool.query("SELECT tenant_id,name FROM tenants WHERE tenant_id=? AND status='active' LIMIT 1", [p.tenant_id]);
+    return rows.length ? {tenantId:rows[0].tenant_id,tenantName:rows[0].name,authType:'admin',username:p.username} : null;
+  }
+  const token = req.header('X-Device-Token') || req.header('X-API-Key');
+  if (!token) return null;
+  let p; try { p = jwt.verify(token, jwtSecret()); } catch { return null; }
+  if (!p.device_id) return null;
+  const [rows] = await pool.query("SELECT b.tenant_id,t.name AS tenant_name FROM tenant_device_bindings b JOIN tenants t ON t.tenant_id=b.tenant_id WHERE b.device_id=? AND b.device_token_hash=? AND b.status='active' AND t.status='active' LIMIT 1", [p.device_id,hashToken(token)]);
+  if (!rows.length) return null;
+  await pool.query('UPDATE tenant_device_bindings SET last_seen=? WHERE device_id=? AND device_token_hash=?',[Date.now(),p.device_id,hashToken(token)]);
+  return {tenantId:rows[0].tenant_id,tenantName:rows[0].tenant_name,authType:'device',deviceId:p.device_id};
+}
+function tenantAuth(adminOnly=false) {
+  return async (req,res,next) => {
+    try { const ctx=await resolveTenantContext(req); if(!ctx || (adminOnly && ctx.authType!=='admin')) return res.status(401).json({error:'Valid tenant authentication is required.'}); req.tenant=ctx; return next(); }
+    catch(e) { console.error('tenant authentication failed:',e.message); return res.status(503).json({error:'Tenant authentication is temporarily unavailable.'}); }
+  };
+}
+const adminVerify = tenantAuth(true);
 // --- device lock + self-service OTP ---
 function signToken(device_id, api_key){ return jwt.sign({device_id, api_key}, process.env.JWT_SECRET || 'dev-secret', {expiresIn:'365d'}); }
 
@@ -159,41 +186,36 @@ function verify(req,res,next){
     return res.status(401).json({error:'Invalid or missing device token. Register your device first.'});
   }
 }
-app.get('/api/contacts.json', async(req,res)=>{
+app.get('/api/contacts.json', tenantAuth(false), async(req,res)=>{
   try{
-    // Full snapshot: Android must receive every contact and group on every pull.
-    // Do not filter by a client-supplied timestamp or sync checkpoint.
-    const [groups]=await pool.query('SELECT * FROM contact_groups ORDER BY remoteId');
-    const [contacts]=await pool.query('SELECT * FROM contacts ORDER BY remoteId');
-    res.json({version:2, generatedAt:Date.now(), groups, contacts});
-  }catch(e){
-    console.error('contacts download failed:', e.message);
-    // Never report a database failure as a successful empty contact list.
-    res.status(503).json({version:2, error:'Contact data is temporarily unavailable. Please retry.'});
-  }
+    // Preserve the full-snapshot contract; tenant scope comes only from verified credentials.
+    const [groups]=await pool.query('SELECT remoteId,name,description,updatedAt,archived FROM contact_groups WHERE tenant_id=? ORDER BY remoteId',[req.tenant.tenantId]);
+    const [contacts]=await pool.query('SELECT remoteId,name,phoneNumber,groupRemoteId,updatedAt,archived FROM contacts WHERE tenant_id=? ORDER BY remoteId',[req.tenant.tenantId]);
+    res.json({version:2,generatedAt:Date.now(),tenant:{id:req.tenant.tenantId,name:req.tenant.tenantName},groups,contacts});
+  }catch(e){console.error('contacts download failed:',e.message);res.status(503).json({version:2,error:'Contact data is temporarily unavailable. Please retry.'});}
 });
 
-function adminVerify(req,res,next){
-  const token=req.header('X-Admin-Token');
-  try{
-    const payload=jwt.verify(token, process.env.JWT_SECRET || 'dev-secret');
-    if(payload.role!=='admin') throw new Error('Not an admin token');
-    return next();
-  }catch{
-    return res.status(401).json({error:'Admin login required. Please sign in again.'});
-  }
-}
 app.post('/api/admin/login', async(req,res)=>{
   const {username,password}=req.body||{};
-  if(!process.env.ADMIN_USER || !process.env.ADMIN_PASS || !process.env.JWT_SECRET || process.env.JWT_SECRET.length<32 || process.env.JWT_SECRET==='dev-secret'){
-    return res.status(503).json({error:'Admin login is not configured. Set ADMIN_USER, ADMIN_PASS and a private JWT_SECRET on the hosting service.'});
-  }
-  if(typeof username!=='string' || typeof password!=='string' ||
-     username!==process.env.ADMIN_USER || password!==process.env.ADMIN_PASS){
-    return res.status(401).json({error:'Invalid username or password.'});
-  }
-  const token=jwt.sign({role:'admin',username},process.env.JWT_SECRET || 'dev-secret',{expiresIn:'12h'});
-  return res.json({token,expiresIn:43200});
+  if(!process.env.JWT_SECRET || process.env.JWT_SECRET.length<32 || process.env.JWT_SECRET==='dev-secret')
+    return res.status(503).json({error:'Admin login is not configured. Set a private JWT_SECRET on the hosting service.'});
+  if(typeof username!=='string'||typeof password!=='string'||!username||!password)
+    return res.status(400).json({error:'Username and password are required.'});
+  try{
+    let tenantId=null;
+    const [members]=await pool.query("SELECT a.tenant_id,a.password_hash,a.role FROM tenant_admins a JOIN tenants t ON t.tenant_id=a.tenant_id WHERE a.username=? AND a.status='active' AND t.status='active'",[username]);
+    const matches=[];
+    for(const m of members) if(await bcrypt.compare(password,m.password_hash)) matches.push(m);
+    if(matches.length===1) tenantId=matches[0].tenant_id;
+    else if(matches.length>1) return res.status(409).json({error:'Administrator belongs to multiple tenants; tenant-specific sign-in is required.'});
+    else if(username===process.env.ADMIN_USER&&password===process.env.ADMIN_PASS){
+      const [rows]=await pool.query("SELECT tenant_id FROM tenants WHERE slug='kiriiti' AND status='active' LIMIT 1");
+      if(!rows.length) return res.status(503).json({error:'Initial Kiriiti tenant has not been provisioned.'});
+      tenantId=rows[0].tenant_id;
+    } else return res.status(401).json({error:'Invalid username or password.'});
+    const token=jwt.sign({role:'admin',username,tenant_id:tenantId},jwtSecret(),{expiresIn:'12h'});
+    return res.json({token,expiresIn:43200,tenant:{id:tenantId}});
+  }catch(e){console.error('admin login failed:',e.message);return res.status(503).json({error:'Administrator sign-in is temporarily unavailable.'});}
 });
 
 app.post('/api/contacts/upsert', adminVerify, async(req,res)=>{
