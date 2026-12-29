@@ -79,8 +79,9 @@ ALTER TABLE contacts MODIFY COLUMN tenant_id VARCHAR(36) NOT NULL;
 -- INDEX FROM contacts and skip whichever operation has already completed.
 ALTER TABLE contacts DROP INDEX idx_phoneNumber;
 ALTER TABLE contacts ADD UNIQUE INDEX uq_contacts_tenant_phone (tenant_id, phoneNumber);
+ALTER TABLE contacts ADD INDEX idx_contacts_tenant_remote (tenant_id, remoteId);
 ALTER TABLE contacts ADD INDEX idx_contacts_tenant_group (tenant_id, groupRemoteId);
-ALTER TABLE contact_groups ADD INDEX idx_contact_groups_tenant (tenant_id);
+ALTER TABLE contact_groups ADD INDEX idx_contact_groups_tenant_remote (tenant_id, remoteId);
 
 -- New binding store supports multiple installations and tenants. The old
 -- device_bindings table is intentionally retained during rollout so the
