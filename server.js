@@ -254,7 +254,8 @@ app.post('/api/admin/login', async(req,res)=>{
     const [members]=await pool.query("SELECT a.tenant_id,a.password_hash,a.role FROM tenant_admins a JOIN tenants t ON t.tenant_id=a.tenant_id WHERE a.username=? AND a.status='active' AND t.status='active'",[username]);
     const matches=[];
     for(const m of members) if(await bcrypt.compare(password,m.password_hash)) matches.push(m);
-    if(matches.length===1) tenantId=matches[0].tenant_id;
+    if(matches.length===1 && matches[0].role==='admin') tenantId=matches[0].tenant_id;
+    else if(matches.length===1) return res.status(403).json({error:'This account does not have administrator permission.'});
     else if(matches.length>1) return res.status(409).json({error:'Administrator belongs to multiple tenants; tenant-specific sign-in is required.'});
     else if(username===process.env.ADMIN_USER&&password===process.env.ADMIN_PASS){
       const [rows]=await pool.query("SELECT tenant_id FROM tenants WHERE slug='kiriiti' AND status='active' LIMIT 1");
