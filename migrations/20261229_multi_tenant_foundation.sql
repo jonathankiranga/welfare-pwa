@@ -77,6 +77,9 @@ ALTER TABLE contacts MODIFY COLUMN tenant_id VARCHAR(36) NOT NULL;
 -- The old global unique index must be removed before the tenant-scoped index
 -- is created. If this migration is resumed after a partial run, inspect SHOW
 -- INDEX FROM contacts and skip whichever operation has already completed.
+-- Preflight: if this query returns rows, stop and reconcile the duplicate
+-- normalized numbers without deleting contacts before creating the new index.
+-- SELECT phoneNumber, COUNT(*) FROM contacts GROUP BY phoneNumber HAVING COUNT(*) > 1;
 ALTER TABLE contacts DROP INDEX idx_phoneNumber;
 ALTER TABLE contacts ADD UNIQUE INDEX uq_contacts_tenant_phone (tenant_id, phoneNumber);
 ALTER TABLE contacts ADD INDEX idx_contacts_tenant_remote (tenant_id, remoteId);
