@@ -384,6 +384,30 @@ app.get('/api/site-content', async(req,res)=>{
     res.json(JSON.parse(rows[0].value));
   }catch(e){ res.json({title:'Smarternow Welfare', subtitle:'Private System — Staff Access Only', message:'This is a closed internal system.'}); }
 });
+app.post('/api/tenants', platformAdminVerify, async(req,res)=>{
+  const name=String(req.body?.name||'').trim();
+  const slug=String(req.body?.slug||'').trim().toLowerCase();
+  const username=String(req.body?.admin_username||'').trim();
+  const password=String(req.body?.admin_password||'');
+  if(name.length<2||name.length>255||!/^[a-z0-9][a-z0-9-]{1,78}[a-z0-9]$/.test(slug)||username.length<3||username.length>190||password.length<12)
+    return res.status(400).json({error:'Provide an organisation name, a 3–80 character slug, an administrator username, and a password of at least 12 characters.'});
+  const tenantId=randomUUID(), now=Date.now();
+  const passwordHash=await bcrypt.hash(password,12);
+  const connection=await pool.getConnection();
+  try{
+    await connection.beginTransaction();
+    await connection.execute("INSERT INTO tenants (tenant_id,name,slug,status,created_at,updated_at) VALUES (?,?,?,'active',?,?)",[tenantId,name,slug,now,now]);
+    await connection.execute("INSERT INTO tenant_admins (tenant_id,username,password_hash,role,status,created_at,updated_at) VALUES (?,?,?,'admin','active',?,?)",[tenantId,username,passwordHash,now,now]);
+    await connection.commit();
+    return res.status(201).json({ok:true,tenant:{id:tenantId,name,slug},administrator:{username}});
+  }catch(e){
+    try{await connection.rollback();}catch{}
+    if(e.code==='ER_DUP_ENTRY') return res.status(409).json({error:'That organisation slug or tenant administrator already exists.'});
+    console.error('tenant creation failed:',e.message);
+    return res.status(500).json({error:'Could not create the organisation.'});
+  }finally{connection.release();}
+});
+
 app.post('/api/tenant/registration-code', adminVerify, async(req,res)=>{
   try{
     const code=randomBytes(24).toString('base64url'), now=Date.now();
