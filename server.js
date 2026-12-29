@@ -146,7 +146,11 @@ app.post('/api/device/register', async(req,res)=>{
     // device. Never return this credential to a different device.
     if(!registration_code){
       const [legacy]=await pool.query("SELECT device_token FROM device_bindings WHERE api_key='welfare' AND bound_device_id=? LIMIT 1",[device_id]);
-      if(legacy.length) return res.json({device_token:legacy[0].device_token,bound:true,legacy_binding:true});
+      if(legacy.length){
+        const [tenantRows]=await pool.query("SELECT tenant_id,name FROM tenants WHERE slug='kiriiti' AND status='active' LIMIT 1");
+        if(!tenantRows.length) return res.status(503).json({error:'Original organisation tenant is not provisioned.'});
+        return res.json({device_token:legacy[0].device_token,bound:true,legacy_binding:true,tenant:{id:tenantRows[0].tenant_id,name:tenantRows[0].name}});
+      }
       return res.status(400).json({code:'REGISTRATION_CODE_REQUIRED',error:'Ask your organisation administrator for a device registration code.'});
     }
     const connection=await pool.getConnection();
