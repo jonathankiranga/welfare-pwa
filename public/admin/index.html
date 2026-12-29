@@ -72,6 +72,7 @@ button.outline{background:#fff;color:var(--primary);border:1px solid var(--prima
     <p style="color:var(--muted);font-size:13px">Generate a single-use code for an Android installation. The code is tied to this organisation and should be entered only on the intended phone.</p>
     <button class="outline" onclick="createRegistrationCode()">Generate Registration Code</button>
     <p id="registrationStatus" style="font-size:13px;word-break:break-all"></p>
+    <button id="revokeRegistrationButton" class="outline" style="display:none" onclick="revokeRegistrationCode()">Revoke Last Code</button>
   </div>
   <div class="card">
     <h3>Homepage Content (Editable)</h3>
@@ -157,6 +158,7 @@ async function createContact(){
 async function toggleGroup(id,arch){ try{ await api('/api/contacts/upsert',{method:'POST',body:JSON.stringify({groups:[{remoteId:id, archived: arch?0:1, updatedAt:Date.now()}], contacts:[]})}); load(); }catch(e){ alert('Failed: '+e.message); } }
 async function toggleContact(id,arch){ try{ await api('/api/contacts/archive',{method:'POST',body:JSON.stringify({remoteIds:[id], archived:!arch})}); load(); }catch(e){ alert('Failed: '+e.message); } }
 
+let lastRegistrationCodeId='';
 let parsedImportRows=[];
 function normalizeImportPhone(value){
   const digits=String(value||'').replace(/[^0-9]/g,'');
@@ -229,8 +231,19 @@ async function createRegistrationCode(){
   status.textContent='Generating…';
   try{
     const result=await api('/api/tenant/registration-code',{method:'POST',body:JSON.stringify({maxUses:1,expiresInMs:86400000})});
+    lastRegistrationCodeId=result.code_id;
+    document.getElementById('revokeRegistrationButton').style.display='inline-block';
     status.textContent='Organisation: '+result.tenant.name+' · Expires: '+new Date(result.expires_at).toLocaleString()+' · Code: '+result.registration_code+' · Enter this code in the Android app during registration.';
   }catch(e){status.textContent='Could not generate code: '+e.message;}
+}
+async function revokeRegistrationCode(){
+  if(!lastRegistrationCodeId)return;
+  try{
+    await api('/api/tenant/registration-code/revoke',{method:'POST',body:JSON.stringify({code_id:lastRegistrationCodeId})});
+    document.getElementById('registrationStatus').textContent='The last registration code has been revoked.';
+    document.getElementById('revokeRegistrationButton').style.display='none';
+    lastRegistrationCodeId='';
+  }catch(e){document.getElementById('registrationStatus').textContent='Could not revoke code: '+e.message;}
 }
 async function loadDevice(){
   if(!adminToken||platformAdmin)return;
