@@ -481,7 +481,8 @@ app.get('/health', async(_,res)=>{
     await pool.query('SELECT binding_id FROM tenant_device_bindings LIMIT 0');
     await pool.query('SELECT username FROM tenant_admins LIMIT 0');
     await pool.query('SELECT code_id FROM tenant_registration_codes LIMIT 0');
-    res.json({ok:true,db:true,tenant_schema:true,jwt_configured:isJwtConfigured()});
+    if(!isJwtConfigured()) return res.status(503).json({ok:false,db:true,tenant_schema:true,jwt_configured:false,warning:'JWT_SECRET must be at least 32 characters and must not use the development default.'});
+    res.json({ok:true,db:true,tenant_schema:true,jwt_configured:true});
   }catch(e){
     const tenantSchemaError=/tenant|unknown column|doesn't exist|does not exist/i.test(e.message);
     if(tenantSchemaError) return res.status(503).json({ok:false,db:true,tenant_schema:false,warning:'The multi-tenant database migration has not been applied or is incomplete.'});
