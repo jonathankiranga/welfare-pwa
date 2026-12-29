@@ -116,17 +116,8 @@ WHERE db.bound_device_id IS NOT NULL
       AND tdb.device_id = db.bound_device_id
   );
 
--- OTP challenges become tenant-scoped in the new registration/recovery flow.
--- The legacy otp_challenges table is retained temporarily for rollback.
-CREATE TABLE IF NOT EXISTS tenant_otp_challenges (
-  tenant_id VARCHAR(36) NOT NULL,
-  device_id VARCHAR(128) NOT NULL,
-  otp_hash VARCHAR(128) NOT NULL,
-  expires_at BIGINT NOT NULL,
-  attempts TINYINT NOT NULL DEFAULT 0,
-  created_at BIGINT NOT NULL,
-  PRIMARY KEY (tenant_id, device_id)
-);
+-- Existing OTP recovery remains restricted to the original Kiriiti device
+-- transfer path during this phase; it cannot change a device's tenant.
 
 -- Required post-migration checks:
 -- SELECT tenant_id, COUNT(*) FROM contact_groups GROUP BY tenant_id;
