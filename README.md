@@ -97,3 +97,4 @@ cleared before the new registration. The reset action is irreversible for local 
 that has not been backed up separately.
 
 Before opening or merging a PWA code change, run `npm run check` to validate the server JavaScript syntax. This check does not replace TiDB migration or API isolation tests.
+The public homepage content remains platform-wide and is editable only by the platform administrator; tenant administrators cannot change another organisation's shared landing page.
