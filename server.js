@@ -290,8 +290,9 @@ app.post('/api/contacts/upsert', tenantAuth(false), async(req,res)=>{
       const desc=g.description??existing[0]?.description??'';
       const archived=g.archived!=null?(g.archived?1:0):(existing[0]?.archived??0);
       const ts=Number(g.updatedAt)||now;
-      if(existing.length && ts>=Number(existing[0].updatedAt||0)) await connection.execute('UPDATE contact_groups SET name=?,description=?,updatedAt=?,archived=? WHERE remoteId=? AND tenant_id=?',[name,desc,ts,archived,g.remoteId,tenantId]);
-      else await connection.execute('INSERT INTO contact_groups (remoteId,name,description,updatedAt,archived,tenant_id) VALUES (?,?,?,?,?,?)',[g.remoteId,name,desc,ts,archived,tenantId]);
+      if(existing.length){
+        if(ts>=Number(existing[0].updatedAt||0)) await connection.execute('UPDATE contact_groups SET name=?,description=?,updatedAt=?,archived=? WHERE remoteId=? AND tenant_id=?',[name,desc,ts,archived,g.remoteId,tenantId]);
+      } else await connection.execute('INSERT INTO contact_groups (remoteId,name,description,updatedAt,archived,tenant_id) VALUES (?,?,?,?,?,?)',[g.remoteId,name,desc,ts,archived,tenantId]);
     }
     for(const c of contacts){
       if(!c?.remoteId) throw Object.assign(new Error('Every contact requires remoteId.'),{statusCode:400});
@@ -301,12 +302,13 @@ app.post('/api/contacts/upsert', tenantAuth(false), async(req,res)=>{
       const groupId=Object.prototype.hasOwnProperty.call(c,'groupRemoteId')?(c.groupRemoteId||null):(existing[0]?.groupRemoteId??null);
       if(groupId){
         const [groups]=await connection.execute('SELECT remoteId FROM contact_groups WHERE remoteId=? AND tenant_id=?',[groupId,tenantId]);
-        if(!groups.length) throw Object.assign(new Error('Selected group does not belong to this organisation or is archived.'),{statusCode:400});
+        if(!groups.length) throw Object.assign(new Error('Selected group does not belong to this organisation.'),{statusCode:400});
       }
       const archived=c.archived!=null?(c.archived?1:0):(existing[0]?.archived??0);
       const ts=Number(c.updatedAt)||now;
-      if(existing.length && ts>=Number(existing[0].updatedAt||0)) await connection.execute('UPDATE contacts SET name=?,phoneNumber=?,groupRemoteId=?,updatedAt=?,archived=? WHERE remoteId=? AND tenant_id=?',[name,phone,groupId,ts,archived,c.remoteId,tenantId]);
-      else await connection.execute('INSERT INTO contacts (remoteId,name,phoneNumber,groupRemoteId,updatedAt,archived,tenant_id) VALUES (?,?,?,?,?,?,?)',[c.remoteId,name,phone,groupId,ts,archived,tenantId]);
+      if(existing.length){
+        if(ts>=Number(existing[0].updatedAt||0)) await connection.execute('UPDATE contacts SET name=?,phoneNumber=?,groupRemoteId=?,updatedAt=?,archived=? WHERE remoteId=? AND tenant_id=?',[name,phone,groupId,ts,archived,c.remoteId,tenantId]);
+      } else await connection.execute('INSERT INTO contacts (remoteId,name,phoneNumber,groupRemoteId,updatedAt,archived,tenant_id) VALUES (?,?,?,?,?,?,?)',[c.remoteId,name,phone,groupId,ts,archived,tenantId]);
     }
     await connection.commit();
     return res.json({ok:true});
