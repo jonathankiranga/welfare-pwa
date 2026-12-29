@@ -297,7 +297,7 @@ app.post('/api/contacts/upsert', tenantAuth(false), async(req,res)=>{
       const phone=normalizePhone(c.phoneNumber??existing[0]?.phoneNumber??'');
       const groupId=c.groupRemoteId??existing[0]?.groupRemoteId??null;
       if(groupId){
-        const [groups]=await connection.execute('SELECT remoteId FROM contact_groups WHERE remoteId=? AND tenant_id=? AND archived=0',[groupId,tenantId]);
+        const [groups]=await connection.execute('SELECT remoteId FROM contact_groups WHERE remoteId=? AND tenant_id=?',[groupId,tenantId]);
         if(!groups.length) throw Object.assign(new Error('Selected group does not belong to this organisation or is archived.'),{statusCode:400});
       }
       const archived=c.archived!=null?(c.archived?1:0):(existing[0]?.archived??0);
@@ -309,7 +309,7 @@ app.post('/api/contacts/upsert', tenantAuth(false), async(req,res)=>{
     return res.json({ok:true});
   }catch(e){
     try{await connection.rollback();}catch{}
-    if(e.code==='ER_DUP_ENTRY') return res.status(409).json({error:'Duplicate phone number within this organisation.'});
+    if(e.code==='ER_DUP_ENTRY') return res.status(409).json({error:'A duplicate group/contact ID or phone number conflicts with an existing record. No cross-organisation record was changed.'});
     console.error('upsert failed:',e.message);
     return res.status(e.statusCode||500).json({error:e.statusCode?e.message:'Contact update failed.'});
   }finally{connection.release();}
