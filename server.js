@@ -162,7 +162,7 @@ app.post('/api/device/register', async(req,res)=>{
       const [tenantRows]=await connection.execute("SELECT name FROM tenants WHERE tenant_id=? AND status='active' LIMIT 1",[tenantId]);
       if(!tenantRows.length){await connection.rollback();return res.status(403).json({error:'This organisation is not active.'});}
       const [existing]=await connection.execute("SELECT binding_id,tenant_id,status FROM tenant_device_bindings WHERE device_id=? LIMIT 1 FOR UPDATE",[device_id]);
-      if(existing.length){await connection.rollback();return res.status(409).json({code:'DEVICE_ALREADY_BOUND',error:'This installation has an existing organisation binding. An authorised reset is required before reassignment.'});}
+      if(existing.length){await connection.rollback();const sameTenant=existing[0].tenant_id===tenantId;return res.status(409).json({code:sameTenant?'DEVICE_ALREADY_BOUND':'DEVICE_BOUND_TO_OTHER_TENANT',error:sameTenant?'This installation is already registered to this organisation. Use the existing recovery process if you are replacing the phone.':'This installation is already assigned to another organisation. Its administrator must revoke the old binding before reassignment.'});}
       const bindingId=randomUUID(), now=Date.now();
       const token=jwt.sign({device_id,tenant_id:tenantId,binding_id:bindingId},jwtSecret(),{expiresIn:'365d'});
       await connection.execute("INSERT INTO tenant_device_bindings (binding_id,tenant_id,device_id,device_token_hash,status,bound_at,last_seen) VALUES (?,?,?,?,?,?,?)",[bindingId,tenantId,device_id,hashToken(token),'active',now,now]);
