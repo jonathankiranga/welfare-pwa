@@ -9,8 +9,8 @@
 -- 4. It does not change application behaviour by itself. Deploy the matching
 --    tenant-aware server code only after this migration has been verified.
 --
--- Existing records are assigned to the initial Kiriiti tenant. The tenant ID
--- is generated once and retained by the unique slug.
+-- Existing records are assigned to the initial Kiriiti tenant. The initial tenant ID is stable so this script can be resumed safely before
+-- the ALTER statements, and application code can resolve the tenant by slug.
 
 CREATE TABLE IF NOT EXISTS tenants (
   tenant_id VARCHAR(36) NOT NULL,
@@ -24,10 +24,8 @@ CREATE TABLE IF NOT EXISTS tenants (
 );
 
 INSERT INTO tenants (tenant_id, name, slug, status, created_at, updated_at)
-SELECT UUID(), 'Kiriiti', 'kiriiti', 'active', UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000, UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000
+SELECT '00000000-0000-4000-8000-000000000001', 'Kiriiti', 'kiriiti', 'active', UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000, UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000
 WHERE NOT EXISTS (SELECT 1 FROM tenants WHERE slug = 'kiriiti');
-
-SET @kiriiti_tenant_id = (SELECT tenant_id FROM tenants WHERE slug = 'kiriiti' LIMIT 1);
 
 -- Administrator membership is separate from the server's signing secret.
 -- Existing ADMIN_USER login is mapped to this tenant by application code.
@@ -64,7 +62,7 @@ ALTER TABLE contact_groups ADD COLUMN tenant_id VARCHAR(36) NULL;
 ALTER TABLE contacts ADD COLUMN tenant_id VARCHAR(36) NULL;
 
 UPDATE contact_groups
-SET tenant_id = @kiriiti_tenant_id
+SET tenant_id = '00000000-0000-4000-8000-000000000001'
 WHERE tenant_id IS NULL;
 
 UPDATE contacts
