@@ -57,7 +57,9 @@ async function initDb() {
     if (existing.length === 0) {
       await pool.query(`INSERT INTO site_content VALUES (?,?,?)`, ['homepage', JSON.stringify({title:'Smarternow Welfare', subtitle:'Private System — Staff Access Only', message:'This is a closed internal system for authorized staff. Please log in to manage groups and contacts.'}), Date.now()]);
     }
-    // Migrate: normalize existing phone numbers, remove duplicates, ensure UNIQUE index
+    // Normalize legacy phone formats only. Do not perform global duplicate
+    // deletion or recreate a global unique index: phone uniqueness is now
+    // tenant-scoped and two organisations may legitimately share a number.
     try {
       const [existingContacts] = await pool.query('SELECT remoteId, phoneNumber FROM contacts WHERE phoneNumber IS NOT NULL AND phoneNumber != ""');
       for (const c of existingContacts) {
@@ -66,10 +68,8 @@ async function initDb() {
           await pool.query('UPDATE contacts SET phoneNumber = ? WHERE remoteId = ?', [normalized, c.remoteId]);
         }
       }
-      await pool.query(`DELETE c1 FROM contacts c1 INNER JOIN contacts c2 WHERE c1.phoneNumber = c2.phoneNumber AND c1.remoteId > c2.remoteId AND c1.phoneNumber IS NOT NULL AND c1.phoneNumber != ""`);
-      try { await pool.query('ALTER TABLE contacts ADD UNIQUE INDEX idx_phoneNumber (phoneNumber)'); } catch(e) { /* index already exists */ }
     } catch (migrateErr) {
-      console.warn('Phone migration skipped:', migrateErr.message);
+      console.warn('Phone normalization skipped:', migrateErr.message);
     }
   } catch (e) {
     if (e.message.includes('Unknown database')) {
