@@ -57,6 +57,12 @@ button.outline{background:#fff;color:var(--primary);border:1px solid var(--prima
     <p id="deviceStatus">Loading…</p>
     <button class="outline" onclick="loadDevice()">Refresh</button>
   </div>
+  <div class="card" id="registrationCard">
+    <h3>Android Device Registration</h3>
+    <p style="color:var(--muted);font-size:13px">Generate a single-use code for an Android installation. The code is tied to this organisation and should be entered only on the intended phone.</p>
+    <button class="outline" onclick="createRegistrationCode()">Generate Registration Code</button>
+    <p id="registrationStatus" style="font-size:13px;word-break:break-all"></p>
+  </div>
   <div class="card">
     <h3>Homepage Content (Editable)</h3>
     <p style="color:var(--muted);font-size:13px">Edit what shows on the closed homepage. Changes are live after Save.</p>
@@ -69,7 +75,11 @@ button.outline{background:#fff;color:var(--primary);border:1px solid var(--prima
 </div>
 <script>
 let adminToken=sessionStorage.getItem('welfareAdminToken')||'';
-function setAdminState(){document.getElementById('adminLogin').style.display=adminToken?'none':'block';}
+function setAdminState(){
+  const signedIn=!!adminToken;
+  document.getElementById('adminLogin').style.display=signedIn?'none':'block';
+  document.querySelectorAll('.container > .card').forEach(card=>{if(card.id!=='adminLogin')card.style.display=signedIn?'block':'none';});
+}
 async function adminLogin(){
   const username=document.getElementById('adminUser').value.trim(),password=document.getElementById('adminPass').value;
   try{
@@ -80,6 +90,7 @@ async function adminLogin(){
     document.getElementById('adminPass').value='';
     document.getElementById('loginStatus').textContent='Signed in.';
     setAdminState();
+    load(); loadHomepageEditor(); loadDevice();
   }catch(e){document.getElementById('loginStatus').textContent=e.message;}
 }
 async function api(path, opts={}){
@@ -95,6 +106,7 @@ async function api(path, opts={}){
 }
 async function load(){
   setAdminState();
+  if(!adminToken)return;
   try{
     const data=await api('/api/contacts.json');
     const gSel=document.getElementById('cGroup'); gSel.innerHTML='';
@@ -189,6 +201,14 @@ async function runImport(){
   finally{button.disabled=false;button.textContent='Import Valid Contacts';}
 }
 
+async function createRegistrationCode(){
+  const status=document.getElementById('registrationStatus');
+  status.textContent='Generating…';
+  try{
+    const result=await api('/api/tenant/registration-code',{method:'POST',body:JSON.stringify({maxUses:1,expiresInMs:86400000})});
+    status.textContent='Organisation: '+result.tenant.name+' · Expires: '+new Date(result.expires_at).toLocaleString()+' · Code: '+result.registration_code+' · Enter this code in the Android app during registration.';
+  }catch(e){status.textContent='Could not generate code: '+e.message;}
+}
 async function loadDevice(){
   try{
     const r=await api('/api/device/status'); document.getElementById('deviceStatus').innerText=JSON.stringify(r);
