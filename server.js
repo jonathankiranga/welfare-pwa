@@ -178,15 +178,28 @@ app.post('/api/device/request-otp', async(req,res)=>{
 });
 
 app.post('/api/device/transfer', async(req,res)=>{
-  const apiKey='welfare'; const {device_id, otp}=req.body;
+  const apiKey='welfare'; const {device_id,otp}=req.body||{};
+  if(typeof device_id!=='string'||!device_id.trim()||device_id.length>128||typeof otp!=='string')
+    return res.status(400).json({error:'device_id and otp are required.'});
   const [rows]=await pool.query('SELECT * FROM otp_challenges WHERE api_key=?',[apiKey]);
   if(!rows.length||Date.now()>rows[0].expires_at) return res.status(400).json({error:'expired'});
-  const ok=await bcrypt.compare(otp, rows[0].otp_hash);
+  const ok=await bcrypt.compare(otp,rows[0].otp_hash);
   if(!ok) return res.status(400).json({error:'invalid otp'});
-  const token=signToken(device_id,apiKey);
-  await pool.query('UPDATE device_bindings SET bound_device_id=?, device_token=?, bound_at=? WHERE api_key=?',[device_id,token,Date.now(),apiKey]);
-  await pool.query('DELETE FROM otp_challenges WHERE api_key=?',[apiKey]);
-  res.json({device_token:token});
+  const [tenants]=await pool.query("SELECT tenant_id,name FROM tenants WHERE slug='kiriiti' AND status='active' LIMIT 1");
+  if(!tenants.length) return res.status(503).json({error:'The original organisation binding is not provisioned.'});
+  const tenantId=tenants[0].tenant_id, bindingId=randomUUID(), now=Date.now();
+  const token=jwt.sign({device_id,tenant_id:tenantId,binding_id:bindingId},jwtSecret(),{expiresIn:'365d'});
+  const connection=await pool.getConnection();
+  try{
+    await connection.beginTransaction();
+    await connection.execute("UPDATE tenant_device_bindings SET status='revoked' WHERE tenant_id=? AND status='active'",[tenantId]);
+    await connection.execute("INSERT INTO tenant_device_bindings (binding_id,tenant_id,device_id,device_token_hash,status,bound_at,last_seen) VALUES (?,?,?,?,?,?,?)",[bindingId,tenantId,device_id,hashToken(token),'active',now,now]);
+    await connection.execute('UPDATE device_bindings SET bound_device_id=?,device_token=?,bound_at=?,last_seen=? WHERE api_key=?',[device_id,token,now,now,apiKey]);
+    await connection.execute('DELETE FROM otp_challenges WHERE api_key=?',[apiKey]);
+    await connection.commit();
+    return res.json({device_token:token,bound:true,tenant:{id:tenantId,name:tenants[0].name}});
+  }catch(e){try{await connection.rollback();}catch{}console.error('device transfer failed:',e.message);return res.status(500).json({error:'Device transfer failed.'});}
+  finally{connection.release();}
 });
 
 app.get('/api/device/status', adminVerify, async(req,res)=>{
