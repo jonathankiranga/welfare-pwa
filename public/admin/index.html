@@ -66,6 +66,10 @@ button.outline{background:#fff;color:var(--primary);border:1px solid var(--prima
     <h3>Device Binding</h3>
     <p id="deviceStatus">Loading…</p>
     <button class="outline" onclick="loadDevice()">Refresh</button>
+    <p style="color:var(--muted);font-size:13px">Tenant reassignment is a controlled reset. This revokes the selected device immediately. The user must then clear the app data on that phone before registering it with another organisation.</p>
+    <input id="deviceResetId" placeholder="Exact device ID to reset"/>
+    <button class="outline" onclick="resetDeviceBinding()">Revoke device binding for reset</button>
+    <p id="deviceResetStatus" style="font-size:13px"></p>
   </div>
   <div class="card" id="registrationCard">
     <h3>Android Device Registration</h3>
