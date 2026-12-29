@@ -95,3 +95,5 @@ A normal registration request cannot move a previously bound device between tena
 The source tenant administrator must revoke it first, and the local app data must be
 cleared before the new registration. The reset action is irreversible for local data
 that has not been backed up separately.
+
+Before opening or merging a PWA code change, run `npm run check` to validate the server JavaScript syntax. This check does not replace TiDB migration or API isolation tests.
