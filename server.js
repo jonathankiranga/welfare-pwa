@@ -295,7 +295,7 @@ app.post('/api/contacts/upsert', tenantAuth(false), async(req,res)=>{
       const [existing]=await connection.execute('SELECT * FROM contacts WHERE remoteId=? AND tenant_id=?',[c.remoteId,tenantId]);
       const name=c.name??existing[0]?.name??'';
       const phone=normalizePhone(c.phoneNumber??existing[0]?.phoneNumber??'');
-      const groupId=c.groupRemoteId??existing[0]?.groupRemoteId??null;
+      const groupId=Object.prototype.hasOwnProperty.call(c,'groupRemoteId')?(c.groupRemoteId||null):(existing[0]?.groupRemoteId??null);
       if(groupId){
         const [groups]=await connection.execute('SELECT remoteId FROM contact_groups WHERE remoteId=? AND tenant_id=?',[groupId,tenantId]);
         if(!groups.length) throw Object.assign(new Error('Selected group does not belong to this organisation or is archived.'),{statusCode:400});
