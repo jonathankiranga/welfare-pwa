@@ -222,6 +222,18 @@ async function runImport(){
   finally{button.disabled=false;button.textContent='Import Valid Contacts';}
 }
 
+async function resetDeviceBinding(){
+  const deviceId=document.getElementById('deviceResetId').value.trim();
+  const status=document.getElementById('deviceResetStatus');
+  if(!deviceId){status.textContent='Enter the exact device ID first.';return;}
+  if(!confirm('This immediately revokes the device token. The phone must have its app data cleared before it can register to another organisation. Continue?'))return;
+  status.textContent='Revoking…';
+  try{
+    const result=await api('/api/tenant/device/reset',{method:'POST',body:JSON.stringify({device_id:deviceId})});
+    status.textContent=result.message||'Binding revoked. Clear app data on that phone before registering it again.';
+    loadDevice();
+  }catch(e){status.textContent='Reset failed: '+e.message;}
+}
 async function createTenant(){
   const status=document.getElementById('tenantCreateStatus');status.textContent='Creating…';
   try{
