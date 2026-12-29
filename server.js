@@ -129,20 +129,36 @@ const adminVerify = tenantAuth(true);
 // --- device lock + self-service OTP ---
 function signToken(device_id, api_key){ return jwt.sign({device_id, api_key}, process.env.JWT_SECRET || 'dev-secret', {expiresIn:'365d'}); }
 
-app.post('/api/device/register', async (req,res)=>{
-  const apiKey = 'welfare'; const {device_id}=req.body;
-  if(!device_id) return res.status(400).json({error:'missing device_id'});
-  const [rows]= await pool.query('SELECT * FROM device_bindings WHERE api_key=?',[apiKey]);
-  if(rows.length===0){
-    const token=signToken(device_id,apiKey);
-    await pool.query('INSERT INTO device_bindings VALUES (?,?,?,?,?)',[apiKey,device_id,token,Date.now(),Date.now()]);
-    return res.json({device_token:token, bound:true});
-  }
-  if(rows[0].bound_device_id===device_id){
-    return res.json({device_token:rows[0].device_token, bound:true});
-  }
-  // already bound to another device
-  return res.status(403).json({code:'DEVICE_ALREADY_BOUND', canRequestOtp:true});
+app.post('/api/device/register', async(req,res)=>{
+  const {device_id,registration_code}=req.body||{};
+  if(typeof device_id!=='string'||!device_id.trim()||device_id.length>128)
+    return res.status(400).json({error:'A valid device_id is required.'});
+  try{
+    // Compatibility for the installation already bound to the original Kiriiti
+    // device. Never return this credential to a different device.
+    if(!registration_code){
+      const [legacy]=await pool.query("SELECT device_token FROM device_bindings WHERE api_key='welfare' AND bound_device_id=? LIMIT 1",[device_id]);
+      if(legacy.length) return res.json({device_token:legacy[0].device_token,bound:true,legacy_binding:true});
+      return res.status(400).json({code:'REGISTRATION_CODE_REQUIRED',error:'Ask your organisation administrator for a device registration code.'});
+    }
+    const connection=await pool.getConnection();
+    try{
+      await connection.beginTransaction();
+      const [codes]=await connection.execute("SELECT code_id,tenant_id FROM tenant_registration_codes WHERE code_hash=? AND revoked=0 AND expires_at>? AND uses<max_uses LIMIT 1 FOR UPDATE",[hashToken(registration_code),Date.now()]);
+      if(!codes.length){await connection.rollback();return res.status(403).json({code:'INVALID_REGISTRATION_CODE',error:'Registration code is invalid, expired, revoked or already used.'});}
+      const tenantId=codes[0].tenant_id;
+      const [tenantRows]=await connection.execute("SELECT name FROM tenants WHERE tenant_id=? AND status='active' LIMIT 1",[tenantId]);
+      if(!tenantRows.length){await connection.rollback();return res.status(403).json({error:'This organisation is not active.'});}
+      const [existing]=await connection.execute("SELECT binding_id,tenant_id FROM tenant_device_bindings WHERE device_id=? AND status='active' LIMIT 1 FOR UPDATE",[device_id]);
+      if(existing.length){await connection.rollback();return res.status(409).json({code:'DEVICE_ALREADY_BOUND',error:'This installation is already bound. An authorised tenant reset is required before reassignment.'});}
+      const bindingId=randomUUID(), now=Date.now();
+      const token=jwt.sign({device_id,tenant_id:tenantId,binding_id:bindingId},jwtSecret(),{expiresIn:'365d'});
+      await connection.execute("INSERT INTO tenant_device_bindings (binding_id,tenant_id,device_id,device_token_hash,status,bound_at,last_seen) VALUES (?,?,?,?,?,?,?)",[bindingId,tenantId,device_id,hashToken(token),'active',now,now]);
+      await connection.execute("UPDATE tenant_registration_codes SET uses=uses+1 WHERE code_id=?",[codes[0].code_id]);
+      await connection.commit();
+      return res.json({device_token:token,bound:true,tenant:{id:tenantId,name:tenantRows[0].name}});
+    }catch(e){try{await connection.rollback();}catch{}throw e;}finally{connection.release();}
+  }catch(e){console.error('device registration failed:',e.message);return res.status(500).json({error:'Device registration failed. Please retry.'});}
 });
 
 app.post('/api/device/request-otp', async(req,res)=>{
@@ -173,10 +189,9 @@ app.post('/api/device/transfer', async(req,res)=>{
   res.json({device_token:token});
 });
 
-app.get('/api/device/status', async(req,res)=>{
-  const apiKey='welfare';
-  const [rows]=await pool.query('SELECT api_key, bound_device_id, bound_at, last_seen FROM device_bindings WHERE api_key=?',[apiKey]);
-  res.json(rows[0]||{bound:false});
+app.get('/api/device/status', adminVerify, async(req,res)=>{
+  const [rows]=await pool.query('SELECT device_id,status,bound_at,last_seen FROM tenant_device_bindings WHERE tenant_id=? ORDER BY bound_at DESC',[req.tenant.tenantId]);
+  res.json({tenant:{id:req.tenant.tenantId,name:req.tenant.tenantName},devices:rows});
 });
 
  // --- contacts/groups (archive only) ---
@@ -344,6 +359,16 @@ app.get('/api/site-content', async(req,res)=>{
     res.json(JSON.parse(rows[0].value));
   }catch(e){ res.json({title:'Smarternow Welfare', subtitle:'Private System — Staff Access Only', message:'This is a closed internal system.'}); }
 });
+app.post('/api/tenant/registration-code', adminVerify, async(req,res)=>{
+  try{
+    const code=randomBytes(24).toString('base64url'), now=Date.now();
+    const expiresInMs=Math.min(Math.max(Number(req.body?.expiresInMs)||86400000,60000),604800000);
+    const maxUses=Math.min(Math.max(Number(req.body?.maxUses)||1,1),50);
+    await pool.query('INSERT INTO tenant_registration_codes (code_id,tenant_id,code_hash,expires_at,max_uses,uses,revoked,created_at) VALUES (?,?,?,?,?,0,0,?)',[randomUUID(),req.tenant.tenantId,hashToken(code),now+expiresInMs,maxUses,now]);
+    return res.json({registration_code:code,expires_at:now+expiresInMs,max_uses:maxUses,tenant:{id:req.tenant.tenantId,name:req.tenant.tenantName}});
+  }catch(e){console.error('registration code creation failed:',e.message);return res.status(500).json({error:'Could not create a device registration code.'});}
+});
+
 app.post('/api/site-content', adminVerify, async(req,res)=>{
   const {title, subtitle, message}=req.body;
   if(!title) return res.status(400).json({error:'title required'});
