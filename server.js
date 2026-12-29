@@ -423,6 +423,23 @@ app.post('/api/tenants', platformAdminVerify, async(req,res)=>{
   }finally{connection.release();}
 });
 
+app.post('/api/tenant/device/reset', adminVerify, async(req,res)=>{
+  const deviceId=String(req.body?.device_id||'').trim();
+  if(!deviceId) return res.status(400).json({error:'device_id is required.'});
+  const connection=await pool.getConnection();
+  try{
+    await connection.beginTransaction();
+    const [bindings]=await connection.execute('SELECT binding_id FROM tenant_device_bindings WHERE device_id=? AND tenant_id=? LIMIT 1 FOR UPDATE',[deviceId,req.tenant.tenantId]);
+    if(!bindings.length){await connection.rollback();return res.status(404).json({error:'Device is not registered to this organisation.'});}
+    await connection.execute('DELETE FROM tenant_device_bindings WHERE device_id=? AND tenant_id=?',[deviceId,req.tenant.tenantId]);
+    await connection.execute("UPDATE device_bindings SET bound_device_id=NULL,device_token=NULL,bound_at=NULL,last_seen=NULL WHERE api_key='welfare' AND bound_device_id=?",[deviceId]);
+    await connection.execute("DELETE FROM otp_challenges WHERE api_key='welfare'");
+    await connection.commit();
+    return res.json({ok:true,device_id:deviceId,requiresLocalDataClear:true,message:'Binding revoked. Clear this installation’s app data before registering it to another organisation.'});
+  }catch(e){try{await connection.rollback();}catch{}console.error('tenant device reset failed:',e.message);return res.status(500).json({error:'Could not reset this device binding.'});}
+  finally{connection.release();}
+});
+
 app.post('/api/tenant/registration-code', adminVerify, async(req,res)=>{
   try{
     const code=randomBytes(24).toString('base64url'), codeId=randomUUID(), now=Date.now();
