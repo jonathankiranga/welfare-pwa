@@ -219,48 +219,51 @@ app.post('/api/admin/login', async(req,res)=>{
 });
 
 app.post('/api/contacts/upsert', adminVerify, async(req,res)=>{
+  const connection=await pool.getConnection();
   try{
-    const {groups=[], contacts=[]}=req.body; const now=Date.now();
+    const {groups=[],contacts=[]}=req.body||{};
+    if(!Array.isArray(groups)||!Array.isArray(contacts)) return res.status(400).json({error:'groups and contacts must be arrays.'});
+    const tenantId=req.tenant.tenantId, now=Date.now();
+    await connection.beginTransaction();
     for(const g of groups){
-      const [existing]=await pool.query('SELECT * FROM contact_groups WHERE remoteId=?',[g.remoteId]);
-      const name=g.name ?? existing[0]?.name ?? 'Unnamed';
-      const desc=g.description ?? existing[0]?.description ?? '';
-      const archived=g.archived!=null? (g.archived?1:0) : (existing[0]?.archived??0);
+      if(!g?.remoteId) throw Object.assign(new Error('Every group requires remoteId.'),{statusCode:400});
+      const [existing]=await connection.execute('SELECT * FROM contact_groups WHERE remoteId=? AND tenant_id=?',[g.remoteId,tenantId]);
+      const name=g.name??existing[0]?.name??'Unnamed';
+      const desc=g.description??existing[0]?.description??'';
+      const archived=g.archived!=null?(g.archived?1:0):(existing[0]?.archived??0);
       const ts=g.updatedAt||now;
-      if(existing.length>0){
-        await pool.query('UPDATE contact_groups SET name=?, description=?, updatedAt=?, archived=? WHERE remoteId=?',[name,desc,ts,archived,g.remoteId]);
-      } else {
-        await pool.query('INSERT INTO contact_groups VALUES (?,?,?,?,?)',[g.remoteId,name,desc,ts,archived]);
-      }
+      if(existing.length) await connection.execute('UPDATE contact_groups SET name=?,description=?,updatedAt=?,archived=? WHERE remoteId=? AND tenant_id=?',[name,desc,ts,archived,g.remoteId,tenantId]);
+      else await connection.execute('INSERT INTO contact_groups (remoteId,name,description,updatedAt,archived,tenant_id) VALUES (?,?,?,?,?,?)',[g.remoteId,name,desc,ts,archived,tenantId]);
     }
     for(const c of contacts){
-      const [existing]=await pool.query('SELECT * FROM contacts WHERE remoteId=?',[c.remoteId]);
-      const name=c.name ?? existing[0]?.name ?? '';
-       const phone=normalizePhone(c.phoneNumber ?? existing[0]?.phoneNumber ?? '');
-      const gr=c.groupRemoteId ?? existing[0]?.groupRemoteId ?? null;
-      const archived=c.archived!=null? (c.archived?1:0) : (existing[0]?.archived??0);
-      const ts=c.updatedAt||now;
-      if(existing.length>0){
-        await pool.query('UPDATE contacts SET name=?, phoneNumber=?, groupRemoteId=?, updatedAt=?, archived=? WHERE remoteId=?',[name,phone,gr,ts,archived,c.remoteId]);
-      } else {
-        await pool.query('INSERT INTO contacts VALUES (?,?,?,?,?,?)',[c.remoteId,name,phone,gr,ts,archived]);
+      if(!c?.remoteId) throw Object.assign(new Error('Every contact requires remoteId.'),{statusCode:400});
+      const [existing]=await connection.execute('SELECT * FROM contacts WHERE remoteId=? AND tenant_id=?',[c.remoteId,tenantId]);
+      const name=c.name??existing[0]?.name??'';
+      const phone=normalizePhone(c.phoneNumber??existing[0]?.phoneNumber??'');
+      const groupId=c.groupRemoteId??existing[0]?.groupRemoteId??null;
+      if(groupId){
+        const [groups]=await connection.execute('SELECT remoteId FROM contact_groups WHERE remoteId=? AND tenant_id=? AND archived=0',[groupId,tenantId]);
+        if(!groups.length) throw Object.assign(new Error('Selected group does not belong to this organisation or is archived.'),{statusCode:400});
       }
+      const archived=c.archived!=null?(c.archived?1:0):(existing[0]?.archived??0);
+      const ts=c.updatedAt||now;
+      if(existing.length) await connection.execute('UPDATE contacts SET name=?,phoneNumber=?,groupRemoteId=?,updatedAt=?,archived=? WHERE remoteId=? AND tenant_id=?',[name,phone,groupId,ts,archived,c.remoteId,tenantId]);
+      else await connection.execute('INSERT INTO contacts (remoteId,name,phoneNumber,groupRemoteId,updatedAt,archived,tenant_id) VALUES (?,?,?,?,?,?,?)',[c.remoteId,name,phone,groupId,ts,archived,tenantId]);
     }
-    res.json({ok:true});
-   }catch(e){
-    if(e.message && e.message.includes('Duplicate')){
-      console.error('upsert duplicate phone:', e.message);
-      res.status(409).json({error:'Duplicate phone number — each contact must have a unique number'});
-    } else {
-      console.error('upsert failed:', e.message);
-      res.status(500).json({error:'DB error: '+e.message});
-    }
-  }
+    await connection.commit();
+    return res.json({ok:true});
+  }catch(e){
+    try{await connection.rollback();}catch{}
+    if(e.code==='ER_DUP_ENTRY') return res.status(409).json({error:'Duplicate phone number within this organisation.'});
+    console.error('upsert failed:',e.message);
+    return res.status(e.statusCode||500).json({error:e.statusCode?e.message:'Contact update failed.'});
+  }finally{connection.release();}
 });
 
 app.post('/api/contacts/bulk-import', adminVerify, async(req,res)=>{
   const rows=Array.isArray(req.body?.contacts)?req.body.contacts:[];
   const groupRemoteId=req.body?.groupRemoteId||null;
+  const tenantId=req.tenant.tenantId;
   if(rows.length===0) return res.status(400).json({error:'No contact rows supplied.'});
   if(rows.length>2000) return res.status(413).json({error:'Import is limited to 2,000 rows per request.'});
   let connection;
@@ -270,7 +273,7 @@ app.post('/api/contacts/bulk-import', adminVerify, async(req,res)=>{
     connection=await pool.getConnection();
     await connection.beginTransaction();
     if(groupRemoteId){
-      const [groups]=await connection.execute('SELECT remoteId FROM contact_groups WHERE remoteId=? AND archived=0',[groupRemoteId]);
+      const [groups]=await connection.execute('SELECT remoteId FROM contact_groups WHERE remoteId=? AND tenant_id=? AND archived=0',[groupRemoteId,tenantId]);
       if(!groups.length){ await connection.rollback(); return res.status(400).json({error:'Selected group does not exist or is archived.'}); }
     }
     for(let i=0;i<rows.length;i++){
@@ -292,7 +295,7 @@ app.post('/api/contacts/bulk-import', adminVerify, async(req,res)=>{
         continue;
       }
       seen.add(phone);
-      const [existing]=await connection.execute('SELECT remoteId FROM contacts WHERE phoneNumber=? LIMIT 1',[phone]);
+      const [existing]=await connection.execute('SELECT remoteId FROM contacts WHERE tenant_id=? AND phoneNumber=? LIMIT 1',[tenantId,phone]);
       if(existing.length){
         result.duplicates++;
         result.details.push({row:row.rowNumber??i+1,phone,status:'duplicate',reason:'Already exists in the contact list.'});
@@ -301,8 +304,8 @@ app.post('/api/contacts/bulk-import', adminVerify, async(req,res)=>{
       const name=String(row.name??'').trim()||phone;
       try{
         await connection.execute(
-          'INSERT INTO contacts (remoteId,name,phoneNumber,groupRemoteId,updatedAt,archived) VALUES (?,?,?,?,?,0)',
-          [randomUUID(),name,phone,groupRemoteId,Date.now()]
+          'INSERT INTO contacts (remoteId,name,phoneNumber,groupRemoteId,updatedAt,archived,tenant_id) VALUES (?,?,?,?,?,0,?)',
+          [randomUUID(),name,phone,groupRemoteId,Date.now(),tenantId]
         );
         result.imported++;
         result.details.push({row:row.rowNumber??i+1,phone,status:'imported'});
@@ -327,7 +330,7 @@ app.post('/api/contacts/bulk-import', adminVerify, async(req,res)=>{
 app.post('/api/contacts/archive', adminVerify, async(req,res)=>{
   try{
     const {remoteIds=[], archived}=req.body;
-    for(const id of remoteIds) await pool.query('UPDATE contacts SET archived=?, updatedAt=? WHERE remoteId=?',[archived?1:0, Date.now(), id]);
+    for(const id of remoteIds) await pool.query('UPDATE contacts SET archived=?, updatedAt=? WHERE remoteId=? AND tenant_id=?',[archived?1:0, Date.now(), id, req.tenant.tenantId]);
     res.json({ok:true});
   }catch(e){
     console.error('archive failed:', e.message);
