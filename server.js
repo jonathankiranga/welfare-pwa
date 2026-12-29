@@ -241,6 +241,7 @@ app.get('/api/contacts.json', tenantAuth(false), async(req,res)=>{
 
 app.post('/api/admin/login', async(req,res)=>{
   const {username,password}=req.body||{};
+  const tenantSlug=String(req.body?.tenant_slug||'').trim().toLowerCase();
   if(!process.env.JWT_SECRET || process.env.JWT_SECRET.length<32 || process.env.JWT_SECRET==='dev-secret')
     return res.status(503).json({error:'Admin login is not configured. Set a private JWT_SECRET on the hosting service.'});
   if(typeof username!=='string'||typeof password!=='string'||!username||!password)
@@ -251,7 +252,9 @@ app.post('/api/admin/login', async(req,res)=>{
       return res.json({token,expiresIn:43200,platform_admin:true});
     }
     let tenantId=null;
-    const [members]=await pool.query("SELECT a.tenant_id,a.password_hash,a.role FROM tenant_admins a JOIN tenants t ON t.tenant_id=a.tenant_id WHERE a.username=? AND a.status='active' AND t.status='active'",[username]);
+    const [members]=tenantSlug
+      ? await pool.query("SELECT a.tenant_id,a.password_hash,a.role FROM tenant_admins a JOIN tenants t ON t.tenant_id=a.tenant_id WHERE a.username=? AND t.slug=? AND a.status='active' AND t.status='active'",[username,tenantSlug])
+      : await pool.query("SELECT a.tenant_id,a.password_hash,a.role FROM tenant_admins a JOIN tenants t ON t.tenant_id=a.tenant_id WHERE a.username=? AND a.status='active' AND t.status='active'",[username]);
     const matches=[];
     for(const m of members) if(await bcrypt.compare(password,m.password_hash)) matches.push(m);
     if(matches.length===1 && matches[0].role==='admin') tenantId=matches[0].tenant_id;
