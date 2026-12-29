@@ -144,6 +144,16 @@ app.post('/api/device/register', async(req,res)=>{
   if(typeof device_id!=='string'||!device_id.trim()||device_id.length>128)
     return res.status(400).json({error:'A valid device_id is required.'});
   try{
+    if(registration_code && req.body?.validate_only===true){
+      const [codes]=await pool.query("SELECT c.tenant_id,t.name FROM tenant_registration_codes c JOIN tenants t ON t.tenant_id=c.tenant_id WHERE c.code_hash=? AND c.revoked=0 AND c.expires_at>? AND c.uses<c.max_uses AND t.status='active' LIMIT 1",[hashToken(registration_code),Date.now()]);
+      if(!codes.length) return res.status(403).json({code:'INVALID_REGISTRATION_CODE',error:'Registration code is invalid, expired, revoked or already used.'});
+      const [existing]=await pool.query('SELECT tenant_id FROM tenant_device_bindings WHERE device_id=? LIMIT 1',[device_id]);
+      if(existing.length){
+        const sameTenant=existing[0].tenant_id===codes[0].tenant_id;
+        return res.status(409).json({code:sameTenant?'DEVICE_ALREADY_BOUND':'DEVICE_BOUND_TO_OTHER_TENANT',error:sameTenant?'This installation is already registered to this organisation.':'This installation is already assigned to another organisation.'});
+      }
+      return res.json({valid:true,tenant:{id:codes[0].tenant_id,name:codes[0].name}});
+    }
     // Compatibility for the installation already bound to the original Kiriiti
     // device. Never return this credential to a different device.
     if(!registration_code){
