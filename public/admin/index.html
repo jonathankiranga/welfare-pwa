@@ -24,6 +24,16 @@ button.outline{background:#fff;color:var(--primary);border:1px solid var(--prima
 </div>
 <div class="container">
   <div class="card" id="adminLogin"><h3>Administrator Sign In</h3><input id="adminUser" autocomplete="username" placeholder="Admin username"/><input id="adminPass" type="password" autocomplete="current-password" placeholder="Admin password"/><button onclick="adminLogin()">Sign In</button><p id="loginStatus" style="font-size:13px;color:var(--muted)"></p></div>
+  <div class="card" id="platformTenantCard">
+    <h3>Create Organisation</h3>
+    <p style="color:var(--muted);font-size:13px">Platform administration. Create an isolated organisation and its first administrator.</p>
+    <input id="tenantName" placeholder="Organisation name"/>
+    <input id="tenantSlug" placeholder="Unique slug (e.g. kirinyaga-welfare)"/>
+    <input id="tenantAdminUser" placeholder="Administrator username"/>
+    <input id="tenantAdminPass" type="password" placeholder="Administrator password (12+ characters)"/>
+    <button onclick="createTenant()">Create Organisation</button>
+    <p id="tenantCreateStatus" style="font-size:13px"></p>
+  </div>
   <div class="card">
     <h3>Groups</h3>
     <input id="gName" placeholder="Group name (e.g. Customers - Nairobi)"/>
@@ -75,10 +85,15 @@ button.outline{background:#fff;color:var(--primary);border:1px solid var(--prima
 </div>
 <script>
 let adminToken=sessionStorage.getItem('welfareAdminToken')||'';
+let platformAdmin=sessionStorage.getItem('welfarePlatformAdmin')==='1';
 function setAdminState(){
   const signedIn=!!adminToken;
   document.getElementById('adminLogin').style.display=signedIn?'none':'block';
-  document.querySelectorAll('.container > .card').forEach(card=>{if(card.id!=='adminLogin')card.style.display=signedIn?'block':'none';});
+  document.querySelectorAll('.container > .card').forEach(card=>{
+    if(card.id==='adminLogin')return;
+    if(card.id==='platformTenantCard')card.style.display=signedIn&&platformAdmin?'block':'none';
+    else card.style.display=signedIn&&!platformAdmin?'block':'none';
+  });
 }
 async function adminLogin(){
   const username=document.getElementById('adminUser').value.trim(),password=document.getElementById('adminPass').value;
@@ -86,11 +101,11 @@ async function adminLogin(){
     const r=await fetch('/api/admin/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})});
     const j=await r.json();
     if(!r.ok)throw new Error(j.error||'Sign in failed');
-    adminToken=j.token;sessionStorage.setItem('welfareAdminToken',adminToken);
+    adminToken=j.token;platformAdmin=!!j.platform_admin;sessionStorage.setItem('welfareAdminToken',adminToken);sessionStorage.setItem('welfarePlatformAdmin',platformAdmin?'1':'0');
     document.getElementById('adminPass').value='';
     document.getElementById('loginStatus').textContent='Signed in.';
     setAdminState();
-    load(); loadHomepageEditor(); loadDevice();
+    if(!platformAdmin){load();loadHomepageEditor();loadDevice();}
   }catch(e){document.getElementById('loginStatus').textContent=e.message;}
 }
 async function api(path, opts={}){
@@ -201,6 +216,14 @@ async function runImport(){
   finally{button.disabled=false;button.textContent='Import Valid Contacts';}
 }
 
+async function createTenant(){
+  const status=document.getElementById('tenantCreateStatus');status.textContent='Creating…';
+  try{
+    const result=await api('/api/tenants',{method:'POST',body:JSON.stringify({name:document.getElementById('tenantName').value.trim(),slug:document.getElementById('tenantSlug').value.trim(),admin_username:document.getElementById('tenantAdminUser').value.trim(),admin_password:document.getElementById('tenantAdminPass').value})});
+    status.textContent='Created '+result.tenant.name+'. Administrator: '+result.administrator.username+'. The administrator can now sign in using their credentials.';
+    document.getElementById('tenantAdminPass').value='';
+  }catch(e){status.textContent='Creation failed: '+e.message;}
+}
 async function createRegistrationCode(){
   const status=document.getElementById('registrationStatus');
   status.textContent='Generating…';
