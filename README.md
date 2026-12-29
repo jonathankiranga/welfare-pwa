@@ -81,3 +81,17 @@ managed by the PWA. The tenant metadata is returned alongside the existing
 The Android application must be updated to collect the registration code, persist the
 returned tenant identity, and reject snapshots whose tenant identity does not match its
 local binding before this PWA branch can be released to production.
+
+### Explicit device tenant reset
+
+A tenant administrator can revoke a device from the Device Binding section by entering
+its exact device ID. This deletes that device's server binding and invalidates its token.
+For reassignment, the phone owner must then clear the app's data in Android Settings
+(App info → Storage → Clear data). This removes the old tenant's local contacts, groups,
+SMS history, pending work, saved gateway credentials and tenant identity. The destination
+tenant administrator then generates a fresh registration code for that installation.
+
+A normal registration request cannot move a previously bound device between tenants.
+The source tenant administrator must revoke it first, and the local app data must be
+cleared before the new registration. The reset action is irreversible for local data
+that has not been backed up separately.
