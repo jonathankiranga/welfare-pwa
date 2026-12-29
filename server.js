@@ -266,11 +266,12 @@ app.post('/api/admin/login', async(req,res)=>{
   }catch(e){console.error('admin login failed:',e.message);return res.status(503).json({error:'Administrator sign-in is temporarily unavailable.'});}
 });
 
-app.post('/api/contacts/upsert', adminVerify, async(req,res)=>{
+app.post('/api/contacts/upsert', tenantAuth(false), async(req,res)=>{
   const connection=await pool.getConnection();
   try{
     const {groups=[],contacts=[]}=req.body||{};
     if(!Array.isArray(groups)||!Array.isArray(contacts)) return res.status(400).json({error:'groups and contacts must be arrays.'});
+    if(req.tenant.authType==='device' && groups.length>0) return res.status(403).json({error:'Registered devices may update contacts but cannot create or modify organisation groups.'});
     const tenantId=req.tenant.tenantId, now=Date.now();
     await connection.beginTransaction();
     for(const g of groups){
