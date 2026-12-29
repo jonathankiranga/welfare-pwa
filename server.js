@@ -126,6 +126,14 @@ function tenantAuth(adminOnly=false) {
   };
 }
 const adminVerify = tenantAuth(true);
+function platformAdminVerify(req,res,next){
+  try{
+    const p=jwt.verify(req.header('X-Admin-Token'),jwtSecret());
+    if(p.role!=='platform_admin') throw new Error('Not a platform administrator');
+    req.platformAdmin={username:p.username};
+    return next();
+  }catch{return res.status(401).json({error:'Platform administrator sign-in required.'});}
+}
 // --- device lock + self-service OTP ---
 function signToken(device_id, api_key){ return jwt.sign({device_id, api_key}, process.env.JWT_SECRET || 'dev-secret', {expiresIn:'365d'}); }
 
@@ -230,6 +238,10 @@ app.post('/api/admin/login', async(req,res)=>{
   if(typeof username!=='string'||typeof password!=='string'||!username||!password)
     return res.status(400).json({error:'Username and password are required.'});
   try{
+    if(username===process.env.PLATFORM_ADMIN_USER && password===process.env.PLATFORM_ADMIN_PASS && process.env.PLATFORM_ADMIN_USER && process.env.PLATFORM_ADMIN_PASS){
+      const token=jwt.sign({role:'platform_admin',username},jwtSecret(),{expiresIn:'12h'});
+      return res.json({token,expiresIn:43200,platform_admin:true});
+    }
     let tenantId=null;
     const [members]=await pool.query("SELECT a.tenant_id,a.password_hash,a.role FROM tenant_admins a JOIN tenants t ON t.tenant_id=a.tenant_id WHERE a.username=? AND a.status='active' AND t.status='active'",[username]);
     const matches=[];
