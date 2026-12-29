@@ -260,7 +260,7 @@ app.post('/api/admin/login', async(req,res)=>{
     if(matches.length===1 && matches[0].role==='admin') tenantId=matches[0].tenant_id;
     else if(matches.length===1) return res.status(403).json({error:'This account does not have administrator permission.'});
     else if(matches.length>1) return res.status(409).json({error:'Administrator belongs to multiple tenants; tenant-specific sign-in is required.'});
-    else if(username===process.env.ADMIN_USER&&password===process.env.ADMIN_PASS){
+    else if(!tenantSlug&&username===process.env.ADMIN_USER&&password===process.env.ADMIN_PASS){
       const [rows]=await pool.query("SELECT tenant_id FROM tenants WHERE slug='kiriiti' AND status='active' LIMIT 1");
       if(!rows.length) return res.status(503).json({error:'Initial Kiriiti tenant has not been provisioned.'});
       tenantId=rows[0].tenant_id;
