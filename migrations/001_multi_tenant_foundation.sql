@@ -96,7 +96,7 @@ CREATE TABLE IF NOT EXISTS tenant_device_bindings (
   bound_at BIGINT NOT NULL,
   last_seen BIGINT NOT NULL,
   PRIMARY KEY (binding_id),
-  UNIQUE KEY uq_tenant_device_id (tenant_id, device_id),
+  UNIQUE KEY uq_tenant_device_id (device_id),
   UNIQUE KEY uq_tenant_device_token_hash (device_token_hash),
   KEY idx_tenant_device_bindings_tenant (tenant_id)
 );
