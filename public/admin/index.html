@@ -134,8 +134,12 @@ async function load(){
     gt.innerHTML='<tr><th>Name</th><th>Description</th><th>Archived</th><th>Actions</th></tr>';
     data.groups.forEach(g=>{
       const tr=document.createElement('tr'); if(g.archived) tr.className='archived';
-      tr.innerHTML=`<td>${g.name}</td><td>${g.description||''}</td><td>${g.archived?'Yes':''}</td><td><button onclick="toggleGroup('${g.remoteId}',${g.archived})">${g.archived?'Unarchive':'Archive'}</button></td>`;
-      gt.appendChild(tr);
+      const nameCell=document.createElement('td'); nameCell.textContent=g.name||''; tr.appendChild(nameCell);
+      const descCell=document.createElement('td'); descCell.textContent=g.description||''; tr.appendChild(descCell);
+      const archivedCell=document.createElement('td'); archivedCell.textContent=g.archived?'Yes':''; tr.appendChild(archivedCell);
+      const actionCell=document.createElement('td'); const action=document.createElement('button');
+      action.textContent=g.archived?'Unarchive':'Archive'; action.addEventListener('click',()=>toggleGroup(g.remoteId,!!g.archived));
+      actionCell.appendChild(action); tr.appendChild(actionCell); gt.appendChild(tr);
       const o=document.createElement('option'); o.value=g.remoteId; o.textContent=g.name; gSel.appendChild(o);
     });
     const ig=document.getElementById('importGroup');ig.innerHTML='<option value="">No group</option>';data.groups.filter(g=>!g.archived).forEach(g=>{const o=document.createElement('option');o.value=g.remoteId;o.textContent=g.name;ig.appendChild(o);});
@@ -144,10 +148,15 @@ async function load(){
     data.contacts.forEach(c=>{
       const tr=document.createElement('tr'); if(c.archived) tr.className='archived';
       const gName=(data.groups.find(g=>g.remoteId===c.groupRemoteId)||{}).name||'';
-      tr.innerHTML=`<td>${c.name}</td><td>${c.phoneNumber}</td><td>${gName}</td><td>${c.archived?'Yes':''}</td><td><button onclick="toggleContact('${c.remoteId}',${c.archived})">${c.archived?'Unarchive':'Archive'}</button></td>`;
-      ct.appendChild(tr);
+      const nameCell=document.createElement('td'); nameCell.textContent=c.name||''; tr.appendChild(nameCell);
+      const phoneCell=document.createElement('td'); phoneCell.textContent=c.phoneNumber||''; tr.appendChild(phoneCell);
+      const groupCell=document.createElement('td'); groupCell.textContent=gName; tr.appendChild(groupCell);
+      const archivedCell=document.createElement('td'); archivedCell.textContent=c.archived?'Yes':''; tr.appendChild(archivedCell);
+      const actionCell=document.createElement('td'); const action=document.createElement('button');
+      action.textContent=c.archived?'Unarchive':'Archive'; action.addEventListener('click',()=>toggleContact(c.remoteId,!!c.archived));
+      actionCell.appendChild(action); tr.appendChild(actionCell); ct.appendChild(tr);
     });
-  }catch(e){ document.body.innerHTML+='<p style="color:#B71C1C;padding:16px;background:#FFEBEE;border-radius:12px">Load failed: '+e.message+'</p>';}
+  }catch(e){ const error=document.createElement('p'); error.style.cssText='color:#B71C1C;padding:16px;background:#FFEBEE;border-radius:12px'; error.textContent='Load failed: '+e.message; document.querySelector('.container').appendChild(error);}
 }
 async function createGroup(){
   const name=document.getElementById('gName').value.trim(), desc=document.getElementById('gDesc').value.trim();
