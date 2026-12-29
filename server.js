@@ -251,6 +251,12 @@ app.post('/api/admin/login', async(req,res)=>{
       const token=jwt.sign({role:'platform_admin',username},jwtSecret(),{expiresIn:'12h'});
       return res.json({token,expiresIn:43200,platform_admin:true});
     }
+    if(!tenantSlug && username===process.env.ADMIN_USER && password===process.env.ADMIN_PASS){
+      const [legacyTenant]=await pool.query("SELECT tenant_id FROM tenants WHERE slug='kiriiti' AND status='active' LIMIT 1");
+      if(!legacyTenant.length) return res.status(503).json({error:'Initial Kiriiti tenant has not been provisioned.'});
+      const token=jwt.sign({role:'admin',username,tenant_id:legacyTenant[0].tenant_id},jwtSecret(),{expiresIn:'12h'});
+      return res.json({token,expiresIn:43200,tenant:{id:legacyTenant[0].tenant_id}});
+    }
     let tenantId=null;
     const [members]=tenantSlug
       ? await pool.query("SELECT a.tenant_id,a.password_hash,a.role FROM tenant_admins a JOIN tenants t ON t.tenant_id=a.tenant_id WHERE a.username=? AND t.slug=? AND a.status='active' AND t.status='active'",[username,tenantSlug])
@@ -260,11 +266,7 @@ app.post('/api/admin/login', async(req,res)=>{
     if(matches.length===1 && matches[0].role==='admin') tenantId=matches[0].tenant_id;
     else if(matches.length===1) return res.status(403).json({error:'This account does not have administrator permission.'});
     else if(matches.length>1) return res.status(409).json({error:'Administrator belongs to multiple tenants; tenant-specific sign-in is required.'});
-    else if(!tenantSlug&&username===process.env.ADMIN_USER&&password===process.env.ADMIN_PASS){
-      const [rows]=await pool.query("SELECT tenant_id FROM tenants WHERE slug='kiriiti' AND status='active' LIMIT 1");
-      if(!rows.length) return res.status(503).json({error:'Initial Kiriiti tenant has not been provisioned.'});
-      tenantId=rows[0].tenant_id;
-    } else return res.status(401).json({error:'Invalid username or password.'});
+    else return res.status(401).json({error:'Invalid username or password.'});
     const token=jwt.sign({role:'admin',username,tenant_id:tenantId},jwtSecret(),{expiresIn:'12h'});
     return res.json({token,expiresIn:43200,tenant:{id:tenantId}});
   }catch(e){console.error('admin login failed:',e.message);return res.status(503).json({error:'Administrator sign-in is temporarily unavailable.'});}
