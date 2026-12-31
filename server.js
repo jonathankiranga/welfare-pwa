@@ -140,6 +140,36 @@ function platformAdminVerify(req,res,next){
 }
 const adminVerify = platformAdminVerify;
 
+// Platform-admin provisioning: the organisation list and device binding are both
+// available only after the existing .env-backed platform administrator login.
+app.post('/api/device/register-platform', platformAdminVerify, async(req,res)=>{
+  const deviceId=String(req.body?.device_id||'').trim();
+  if(!deviceId||deviceId.length>128) return res.status(400).json({error:'A valid device_id is required.'});
+  const tenantId=req.tenant?.tenantId;
+  if(!tenantId) return res.status(400).json({error:'Select an active organisation before registering this device.'});
+  let connection;
+  try{
+    connection=await pool.getConnection();
+    await connection.beginTransaction();
+    const [existing]=await connection.execute('SELECT tenant_id,status FROM tenant_device_bindings WHERE device_id=? LIMIT 1 FOR UPDATE',[deviceId]);
+    if(existing.length){
+      await connection.rollback();
+      return res.status(409).json({code:'DEVICE_ALREADY_REGISTERED',error:'This device already has a binding. Revoke its previous binding before provisioning it again.'});
+    }
+    const [tenantRows]=await connection.execute("SELECT tenant_id,name FROM tenants WHERE tenant_id=? AND status='active' LIMIT 1",[tenantId]);
+    if(!tenantRows.length){await connection.rollback();return res.status(404).json({error:'Selected organisation was not found or is inactive.'});}
+    const bindingId=randomUUID(), now=Date.now();
+    const token=jwt.sign({device_id:deviceId,tenant_id:tenantId,binding_id:bindingId},jwtSecret(),{expiresIn:'365d'});
+    await connection.execute("INSERT INTO tenant_device_bindings (binding_id,tenant_id,device_id,device_token_hash,status,bound_at,last_seen) VALUES (?,?,?,?,?,?,?)",[bindingId,tenantId,deviceId,hashToken(token),'active',now,now]);
+    await connection.commit();
+    return res.status(201).json({device_token:token,bound:true,tenant:{id:tenantId,name:tenantRows[0].name}});
+  }catch(e){
+    try{if(connection) await connection.rollback();}catch{}
+    console.error('platform device provisioning failed:',e.message);
+    return res.status(503).json({error:'Device provisioning is temporarily unavailable. No binding was confirmed.'});
+  }finally{if(connection) connection.release();}
+});
+
 // --- device lock + self-service OTP ---
 app.post('/api/device/register', async(req,res)=>{
   if(!isJwtConfigured()) return res.status(503).json({error:'Device registration is not configured. Set a private JWT_SECRET on the hosting service.'});
