@@ -131,6 +131,12 @@ async function api(path, opts={}){
 async function load(){
   setAdminState();
   if(!adminToken)return;
+  const selectedTenantId=document.getElementById('selectedTenantId')?.value.trim();
+  if(platformAdmin && !selectedTenantId){
+    const status=document.getElementById('selectedTenantStatus');
+    if(status) status.textContent='Sign-in successful. Enter an organisation ID and select Open Organisation to load its contacts and groups.';
+    return;
+  }
   try{
     const data=await api('/api/contacts.json');
     const gSel=document.getElementById('cGroup'); gSel.innerHTML='';
@@ -280,6 +286,11 @@ async function revokeRegistrationCode(){
 }
 async function loadDevice(){
   if(!adminToken)return;
+  const selectedTenantId=document.getElementById('selectedTenantId')?.value.trim();
+  if(platformAdmin && !selectedTenantId){
+    document.getElementById('deviceStatus').innerText='Select an organisation to view its registered Android devices.';
+    return;
+  }
   try{
     const r=await api('/api/device/status'); document.getElementById('deviceStatus').innerText=JSON.stringify(r);
   }catch(e){ document.getElementById('deviceStatus').innerText='Device status: '+e.message; }
@@ -300,5 +311,7 @@ async function saveHomepage(){
   document.getElementById('hpStatus').textContent='Saved — homepage updated';
   setTimeout(()=>document.getElementById('hpStatus').textContent='',2000);
 }
-load(); loadHomepageEditor(); setAdminState();
+if(!platformAdmin) load();
+loadHomepageEditor();
+setAdminState();
 </script></body></html>
