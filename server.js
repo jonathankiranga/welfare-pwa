@@ -26,9 +26,9 @@ app.get('/favicon.ico', (req,res)=> res.status(204).end());
 
 function tenantIdentityKey(value) {
   return String(value || '').toLowerCase().normalize('NFKD')
-    .replace(/[\\u0300-\\u036f]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]/g, '')
-    .replace(/(.)\\1+/g, '$1');
+    .replace(/(.)\1+/g, '$1');
 }
 
 function normalizePhone(raw) {
