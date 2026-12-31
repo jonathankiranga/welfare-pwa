@@ -107,7 +107,15 @@ function platformAdminVerify(req,res,next){
     const p=jwt.verify(req.header('X-Admin-Token'),jwtSecret());
     if(p.role!=='platform_admin') throw new Error('Not a platform administrator');
     req.platformAdmin={username:p.username};
-    return next();
+    const tenantId=String(req.header('X-Tenant-ID')||'').trim();
+    if(!tenantId) return next();
+    pool.query("SELECT tenant_id,name FROM tenants WHERE tenant_id=? AND status='active' LIMIT 1",[tenantId]).then(([rows])=>{
+      if(!rows.length) return res.status(404).json({error:'Selected organisation was not found or is inactive.'});
+      req.tenant={tenantId:rows[0].tenant_id,tenantName:rows[0].name,authType:'platform_admin'};
+      return next();
+    }).catch(e=>{console.error('platform tenant lookup failed:',e.message);return res.status(503).json({error:'Organisation lookup is temporarily unavailable.'});});
+    return;
+
   }catch{return res.status(401).json({error:'Platform administrator sign-in required.'});}
 }
 const adminVerify = platformAdminVerify;
@@ -368,6 +376,11 @@ app.get('/api/site-content', async(req,res)=>{
     res.json(JSON.parse(rows[0].value));
   }catch(e){ res.json({title:'Smarternow Welfare', subtitle:'Private System — Staff Access Only', message:'This is a closed internal system.'}); }
 });
+app.get('/api/tenants', platformAdminVerify, async(req,res)=>{
+  try{const [rows]=await pool.query("SELECT tenant_id AS id,name,slug,status,created_at FROM tenants ORDER BY name");return res.json({tenants:rows});}
+  catch(e){console.error('tenant list failed:',e.message);return res.status(503).json({error:'Could not load organisations.'});}
+});
+
 app.post('/api/tenants', platformAdminVerify, async(req,res)=>{
   const name=String(req.body?.name||'').trim();
   const slug=String(req.body?.slug||'').trim().toLowerCase();
