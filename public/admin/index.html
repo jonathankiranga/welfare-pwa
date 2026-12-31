@@ -170,6 +170,7 @@ async function load(){
       const o=document.createElement('option'); o.value=g.remoteId; o.textContent=g.name; gSel.appendChild(o);
     });
     const ig=document.getElementById('importGroup');ig.innerHTML='<option value="">Select a group…</option>';data.groups.filter(g=>!g.archived).forEach(g=>{const o=document.createElement('option');o.value=g.remoteId;o.textContent=g.name;ig.appendChild(o);});
+    ig.addEventListener('change',()=>{const valid=parsedImportRows.some(row=>normalizeImportPhone(row.phoneNumber));document.getElementById('importButton').disabled=!valid||!ig.value;});
     const ct=document.getElementById('contacts');
     ct.innerHTML='<tr><th>Name</th><th>Phone</th><th>Group</th><th>Archived</th><th>Actions</th></tr>';
     data.contacts.forEach(c=>{
