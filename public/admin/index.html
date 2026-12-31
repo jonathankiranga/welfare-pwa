@@ -25,15 +25,25 @@ button.outline{background:#fff;color:var(--primary);border:1px solid var(--prima
 <div class="container">
   <div class="card" id="adminLogin"><h3>Administrator Sign In</h3><input id="adminUser" autocomplete="username" placeholder="Admin username"/><input id="adminPass" type="password" autocomplete="current-password" placeholder="Admin password"/><button onclick="adminLogin()">Sign In</button><p id="loginStatus" style="font-size:13px;color:var(--muted)"></p></div>
   <div class="card" id="platformTenantCard">
+    <h3>Welfare Organisations</h3>
+    <p style="color:var(--muted);font-size:13px">Select an organisation to open its private workspace, manage its groups and contacts, and register its Android devices.</p>
+    <button class="outline" onclick="loadTenants()">Refresh Organisations</button>
+    <p id="tenantListStatus" role="status" style="font-size:13px"></p>
+    <div style="overflow-x:auto"><table id="tenantList"><tr><th>Organisation</th><th>Slug</th><th>Status</th><th>Action</th></tr></table></div>
+    <hr style="border:0;border-top:1px solid var(--border);margin:18px 0"/>
     <h3>Create Organisation</h3>
-    <label for="selectedTenantId">Selected organisation ID</label><input id="selectedTenantId" placeholder="Paste organisation ID returned after creation"/><button class="outline" onclick="loadTenantWorkspace()">Open Organisation</button>
-    <p style="color:var(--muted);font-size:13px">Platform administration. Create an isolated organisation. The platform administrator issues Android registration codes.</p>
     <input id="tenantName" placeholder="Organisation name"/>
     <input id="tenantSlug" placeholder="Unique slug (e.g. kirinyaga-welfare)"/>
     <button onclick="createTenant()">Create Organisation</button>
     <p id="tenantCreateStatus" style="font-size:13px"></p>
+    <input id="selectedTenantId" type="hidden"/>
   </div>
-  <div class="card">
+  <div class="card" id="tenantWorkspaceNav" style="display:none">
+    <button class="outline" onclick="backToOrganisations()">← All Organisations</button>
+    <h3 id="selectedTenantHeading">Organisation workspace</h3>
+    <p id="selectedTenantStatus" style="color:var(--muted);font-size:13px"></p>
+  </div>
+  <div class="card" id="groupsCard">
     <h3>Groups</h3>
     <input id="gName" placeholder="Group name (e.g. Customers - Nairobi)"/>
     <input id="gDesc" placeholder="Description"/>
@@ -92,10 +102,19 @@ let adminToken=sessionStorage.getItem('welfareAdminToken')||'';
 let platformAdmin=sessionStorage.getItem('welfarePlatformAdmin')==='1';
 function setAdminState(){
   const signedIn=!!adminToken;
+  const selected=!!document.getElementById('selectedTenantId')?.value.trim();
   document.getElementById('adminLogin').style.display=signedIn?'none':'block';
   document.querySelectorAll('.container > .card').forEach(card=>{
     if(card.id==='adminLogin')return;
-    card.style.display=signedIn?'block':'none';
+    if(!signedIn){card.style.display='none';return;}
+    if(card.id==='homepageContentCard'){card.style.display='block';return;}
+    if(card.id==='platformTenantCard'){card.style.display=platformAdmin?'block':'none';return;}
+    if(card.id==='tenantWorkspaceNav'){card.style.display=selected?'block':'none';return;}
+    if(['groupsCard','contactsCard','importCard','deviceCard','registrationCard'].includes(card.id)){
+      card.style.display=(!platformAdmin||selected)?'block':'none';
+      return;
+    }
+    card.style.display='block';
   });
 }
 async function adminLogin(){
@@ -108,7 +127,7 @@ async function adminLogin(){
     document.getElementById('adminPass').value='';
     document.getElementById('loginStatus').textContent='Signed in.';
     setAdminState();
-    if(platformAdmin){loadHomepageEditor();}else{load();loadDevice();}
+    if(platformAdmin){loadHomepageEditor();loadTenants();}else{load();loadDevice();}
   }catch(e){document.getElementById('loginStatus').textContent=e.message;}
 }
 async function api(path, opts={}){
@@ -133,8 +152,6 @@ async function load(){
   if(!adminToken)return;
   const selectedTenantId=document.getElementById('selectedTenantId')?.value.trim();
   if(platformAdmin && !selectedTenantId){
-    const status=document.getElementById('selectedTenantStatus');
-    if(status) status.textContent='Sign-in successful. Enter an organisation ID and select Open Organisation to load its contacts and groups.';
     return;
   }
   try{
@@ -253,17 +270,66 @@ async function resetDeviceBinding(){
     loadDevice();
   }catch(e){status.textContent='Reset failed: '+e.message;}
 }
-async function createTenant(){
-  const status=document.getElementById('tenantCreateStatus');status.textContent='Creating…';
+async function loadTenants(){
+  if(!adminToken||!platformAdmin)return;
+  const status=document.getElementById('tenantListStatus');
+  const table=document.getElementById('tenantList');
+  status.textContent='Loading organisations…';
   try{
-    const result=await api('/api/tenants',{method:'POST',body:JSON.stringify({name:document.getElementById('tenantName').value.trim(),slug:document.getElementById('tenantSlug').value.trim()})});
-    status.textContent='Created '+result.tenant.name+'. Organisation ID: '+result.tenant.id+'. Enter this ID in Selected organisation ID, then use the Android Device Registration section.';
-    document.getElementById('selectedTenantId').value=result.tenant.id;
-  }catch(e){status.textContent='Creation failed: '+e.message;}
+    const result=await api('/api/tenants');
+    table.innerHTML='<tr><th>Organisation</th><th>Slug</th><th>Status</th><th>Action</th></tr>';
+    const tenants=Array.isArray(result.tenants)?result.tenants:[];
+    if(!tenants.length){
+      const row=document.createElement('tr'),cell=document.createElement('td');
+      cell.colSpan=4;cell.textContent='No organisations have been created yet.';
+      row.appendChild(cell);table.appendChild(row);
+    }
+    tenants.forEach(tenant=>{
+      const row=document.createElement('tr');
+      [tenant.name,tenant.slug,tenant.status].forEach(value=>{
+        const cell=document.createElement('td');cell.textContent=value||'';row.appendChild(cell);
+      });
+      const actionCell=document.createElement('td'),button=document.createElement('button');
+      button.textContent=tenant.status==='active'?'Open':'Inactive';
+      button.disabled=tenant.status!=='active';
+      if(tenant.status==='active')button.addEventListener('click',()=>openTenant(tenant.id,tenant.name));
+      actionCell.appendChild(button);row.appendChild(actionCell);table.appendChild(row);
+    });
+    status.textContent=tenants.length+' organisation(s). Select Open to manage one.';
+  }catch(e){status.textContent='Could not load organisations: '+e.message;}
+}
+function openTenant(tenantId,tenantName){
+  document.getElementById('selectedTenantId').value=tenantId;
+  document.getElementById('selectedTenantHeading').textContent=tenantName+' — Organisation workspace';
+  document.getElementById('selectedTenantStatus').textContent='Loading this organisation’s groups, contacts and device registrations…';
+  setAdminState();
+  loadTenantWorkspace();
+}
+function backToOrganisations(){
+  document.getElementById('selectedTenantId').value='';
+  document.getElementById('selectedTenantHeading').textContent='Organisation workspace';
+  setAdminState();
+  loadTenants();
 }
 function loadTenantWorkspace(){
-  if(!document.getElementById('selectedTenantId').value.trim()){document.getElementById('selectedTenantStatus').textContent='Enter an organisation ID first.';return;}
+  const tenantId=document.getElementById('selectedTenantId').value.trim();
+  if(!tenantId)return;
+  document.getElementById('selectedTenantStatus').textContent='Organisation selected. Its data is shown below.';
   load();loadDevice();
+}
+async function createTenant(){
+  const status=document.getElementById('tenantCreateStatus');status.textContent='Creating…';
+  const name=document.getElementById('tenantName').value.trim();
+  const slug=document.getElementById('tenantSlug').value.trim();
+  if(!name||!slug){status.textContent='Enter both the organisation name and a unique slug.';return;}
+  try{
+    const result=await api('/api/tenants',{method:'POST',body:JSON.stringify({name,slug})});
+    document.getElementById('tenantName').value='';
+    document.getElementById('tenantSlug').value='';
+    status.textContent='Organisation created. Opening its workspace…';
+    await loadTenants();
+    openTenant(result.tenant.id,result.tenant.name);
+  }catch(e){status.textContent='Creation failed: '+e.message;}
 }
 async function createRegistrationCode(){
   const status=document.getElementById('registrationStatus');
@@ -312,6 +378,7 @@ async function saveHomepage(){
   setTimeout(()=>document.getElementById('hpStatus').textContent='',2000);
 }
 if(!platformAdmin) load();
+else if(adminToken) loadTenants();
 loadHomepageEditor();
 setAdminState();
 </script></body></html>
