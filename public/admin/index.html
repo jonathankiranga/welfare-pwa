@@ -113,7 +113,8 @@ async function adminLogin(){
 }
 async function api(path, opts={}){
   opts.headers=Object.assign({'Content-Type':'application/json','X-Admin-Token':adminToken}, opts.headers||{});
-  const tenantId=document.getElementById('selectedTenantId')?.value.trim();\n  if(tenantId)opts.headers['X-Tenant-ID']=tenantId;
+  const tenantId=document.getElementById('selectedTenantId')?.value.trim();
+  if(tenantId)opts.headers['X-Tenant-ID']=tenantId;
   const r=await fetch(path,opts);
   const text=await r.text();
   if(!r.ok){
