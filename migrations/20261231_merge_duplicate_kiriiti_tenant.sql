@@ -63,8 +63,8 @@ BEGIN
     SELECT
       contactRemoteId,
       CASE
-        WHEN groupRemoteId='c4c1d829-aa04-40a7-a436-7e5f22da95aa'
-          THEN 'd9ce5efb-c1da-4f54-b67d-428dd11c123f'
+        WHEN groupRemoteId='d9ce5efb-c1da-4f54-b67d-428dd11c123f'
+          THEN 'c4c1d829-aa04-40a7-a436-7e5f22da95aa'
         ELSE groupRemoteId
       END AS groupRemoteId,
       createdAt
@@ -91,17 +91,17 @@ BEGIN
   SET tenant_id='c4b4c163-2ebc-4b3b-bcb1-7eb972682a12'
   WHERE tenant_id='00000000-0000-4000-8000-000000000001';
 
-  -- Point legacy single-group fields at the retained original group.
+  -- Point legacy single-group fields at the group ID already known by Android.
   UPDATE contacts
-  SET groupRemoteId='d9ce5efb-c1da-4f54-b67d-428dd11c123f'
+  SET groupRemoteId='c4c1d829-aa04-40a7-a436-7e5f22da95aa'
   WHERE tenant_id='c4b4c163-2ebc-4b3b-bcb1-7eb972682a12'
-    AND groupRemoteId='c4c1d829-aa04-40a7-a436-7e5f22da95aa';
+    AND groupRemoteId='d9ce5efb-c1da-4f54-b67d-428dd11c123f';
 
-  -- The original group (with the 422 contacts) is retained. The duplicate
-  -- second group is removed only after its memberships have been remapped.
+  -- Retain the second group ID already known by Android. The original group
+  -- is removed only after its memberships and legacy references are remapped.
   DELETE FROM contact_groups
   WHERE tenant_id='c4b4c163-2ebc-4b3b-bcb1-7eb972682a12'
-    AND remoteId='c4c1d829-aa04-40a7-a436-7e5f22da95aa';
+    AND remoteId='d9ce5efb-c1da-4f54-b67d-428dd11c123f';
 
   UPDATE tenant_device_bindings
   SET tenant_id='c4b4c163-2ebc-4b3b-bcb1-7eb972682a12'
