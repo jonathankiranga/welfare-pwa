@@ -251,8 +251,19 @@ app.post('/api/admin/login', async(req,res)=>{
   const {username,password}=req.body||{};
   if(!isJwtConfigured()) return res.status(503).json({error:'Administrator sign-in is not configured. Set a private JWT_SECRET.'});
   if(typeof username!=='string'||typeof password!=='string'||!username||!password) return res.status(400).json({error:'Username and password are required.'});
-  if(username!==process.env.PLATFORM_ADMIN_USER || password!==process.env.PLATFORM_ADMIN_PASS || !process.env.PLATFORM_ADMIN_USER || !process.env.PLATFORM_ADMIN_PASS)
+  const configuredUsername=process.env.PLATFORM_ADMIN_USER;
+  const configuredPassword=process.env.PLATFORM_ADMIN_PASS;
+  const usernameMatches=!!configuredUsername && username===configuredUsername;
+  const passwordMatches=!!configuredPassword && password===configuredPassword;
+  if(!usernameMatches || !passwordMatches){
+    console.error('Platform administrator login rejected:',{
+      usernameConfigured:!!configuredUsername,
+      passwordConfigured:!!configuredPassword,
+      usernameMatches,
+      passwordMatches
+    });
     return res.status(401).json({error:'Invalid platform administrator username or password.'});
+  }
   const token=jwt.sign({role:'platform_admin',username},jwtSecret(),{expiresIn:'12h'});
   return res.json({token,expiresIn:43200,platform_admin:true});
 });
