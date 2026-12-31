@@ -26,7 +26,7 @@ button.outline{background:#fff;color:var(--primary);border:1px solid var(--prima
   <div class="card" id="adminLogin"><h3>Administrator Sign In</h3><input id="adminUser" autocomplete="username" placeholder="Admin username"/><input id="adminPass" type="password" autocomplete="current-password" placeholder="Admin password"/><button onclick="adminLogin()">Sign In</button><p id="loginStatus" style="font-size:13px;color:var(--muted)"></p></div>
   <div class="card" id="platformTenantCard">
     <h3>Create Organisation</h3>
-    <label for="selectedTenantId">Selected organisation ID</label><input id="selectedTenantId" placeholder="Paste organisation ID returned after creation"/>
+    <label for="selectedTenantId">Selected organisation ID</label><input id="selectedTenantId" placeholder="Paste organisation ID returned after creation"/><button class="outline" onclick="loadTenantWorkspace()">Open Organisation</button>
     <p style="color:var(--muted);font-size:13px">Platform administration. Create an isolated organisation. The platform administrator issues Android registration codes.</p>
     <input id="tenantName" placeholder="Organisation name"/>
     <input id="tenantSlug" placeholder="Unique slug (e.g. kirinyaga-welfare)"/>
@@ -251,7 +251,7 @@ async function createTenant(){
     document.getElementById('selectedTenantId').value=result.tenant.id;
   }catch(e){status.textContent='Creation failed: '+e.message;}
 }
-async function createRegistrationCode(){
+function loadTenantWorkspace(){\n  if(!document.getElementById('selectedTenantId').value.trim()){document.getElementById('selectedTenantStatus').textContent='Enter an organisation ID first.';return;}\n  load();loadDevice();\n}\nasync function createRegistrationCode(){
   const status=document.getElementById('registrationStatus');
   status.textContent='Generating…';
   try{
