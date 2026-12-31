@@ -24,6 +24,13 @@ app.use(express.static('public'));
 // favicon 204 to avoid 404 log noise
 app.get('/favicon.ico', (req,res)=> res.status(204).end());
 
+function tenantIdentityKey(value) {
+  return String(value || '').toLowerCase().normalize('NFKD')
+    .replace(/[\\u0300-\\u036f]/g, '')
+    .replace(/[^a-z0-9]/g, '')
+    .replace(/(.)\\1+/g, '$1');
+}
+
 function normalizePhone(raw) {
   if (!raw) return raw;
   let p = raw.replace(/[^0-9+]/g, '');
@@ -541,6 +548,22 @@ app.post('/api/tenants', platformAdminVerify, async(req,res)=>{
     connection=await pool.getConnection();
     await connection.beginTransaction();
     transactionStarted=true;
+    const [existingTenants]=await connection.execute("SELECT tenant_id,name,slug FROM tenants WHERE status='active'");
+    const nameKey=tenantIdentityKey(name);
+    const slugKey=tenantIdentityKey(slug);
+    const nearDuplicate=existingTenants.find(t =>
+      tenantIdentityKey(t.name)===nameKey ||
+      tenantIdentityKey(t.slug)===slugKey
+    );
+    if(nearDuplicate){
+      await connection.rollback();
+      transactionStarted=false;
+      return res.status(409).json({
+        code:'ORGANISATION_ALREADY_EXISTS',
+        error:'An organisation with the same or a near-identical spelling already exists. Select the existing organisation instead of creating another one.',
+        existing:{id:nearDuplicate.tenant_id,name:nearDuplicate.name,slug:nearDuplicate.slug}
+      });
+    }
     await connection.execute("INSERT INTO tenants (tenant_id,name,slug,status,created_at,updated_at) VALUES (?,?,?,'active',?,?)",[tenantId,name,slug,now,now]);
     await connection.commit();
     transactionStarted=false;
