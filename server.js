@@ -330,7 +330,7 @@ app.post('/api/contacts/import-phone', tenantAuth(false), async(req,res)=>{
         invalid++;
         continue;
       }
-      const normalized=phone.startsWith('+')?phone:'+'+phone;
+      const normalized='+'+phone.replace(/[^0-9]/g,'');
       if(seen.has(normalized)){duplicates++;continue;}
       seen.add(normalized);
       const [matches]=await connection.execute(
