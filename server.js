@@ -62,6 +62,10 @@ async function initDb() {
   try {
     await pool.query(`CREATE TABLE IF NOT EXISTS contact_groups (remoteId VARCHAR(36) PRIMARY KEY, name VARCHAR(255) NOT NULL, description TEXT, updatedAt BIGINT, archived TINYINT DEFAULT 0)`);
     await pool.query(`CREATE TABLE IF NOT EXISTS contacts (remoteId VARCHAR(36) PRIMARY KEY, name VARCHAR(255), phoneNumber VARCHAR(20), groupRemoteId VARCHAR(36), updatedAt BIGINT, archived TINYINT DEFAULT 0, FOREIGN KEY (groupRemoteId) REFERENCES contact_groups(remoteId), UNIQUE INDEX idx_phoneNumber (phoneNumber))`);
+    // Many-to-many memberships. groupRemoteId remains only as a legacy compatibility field.
+    await pool.query(`CREATE TABLE IF NOT EXISTS contact_group_members (tenant_id VARCHAR(36) NOT NULL, contactRemoteId VARCHAR(36) NOT NULL, groupRemoteId VARCHAR(36) NOT NULL, createdAt BIGINT NOT NULL, PRIMARY KEY (tenant_id,contactRemoteId,groupRemoteId), INDEX idx_cgm_group (tenant_id,groupRemoteId), INDEX idx_cgm_contact (tenant_id,contactRemoteId))`);
+    // Idempotently migrate every legacy single-group assignment into the membership table.
+    await pool.query(`INSERT IGNORE INTO contact_group_members (tenant_id,contactRemoteId,groupRemoteId,createdAt) SELECT tenant_id,remoteId,groupRemoteId,COALESCE(updatedAt,UNIX_TIMESTAMP()*1000) FROM contacts WHERE tenant_id IS NOT NULL AND groupRemoteId IS NOT NULL`);
     await pool.query(`CREATE TABLE IF NOT EXISTS device_bindings (api_key VARCHAR(64) PRIMARY KEY, bound_device_id VARCHAR(128), device_token VARCHAR(512), bound_at BIGINT, last_seen BIGINT)`);
     await pool.query(`CREATE TABLE IF NOT EXISTS otp_challenges (api_key VARCHAR(64) PRIMARY KEY, otp_hash VARCHAR(128), expires_at BIGINT, attempts TINYINT DEFAULT 0)`);
     await pool.query(`CREATE TABLE IF NOT EXISTS site_content (keyName VARCHAR(64) PRIMARY KEY, value TEXT, updatedAt BIGINT)`);
@@ -283,7 +287,11 @@ app.get('/api/contacts.json', tenantAuth(false), async(req,res)=>{
     // Preserve the full-snapshot contract; tenant scope comes only from verified credentials.
     const [groups]=await pool.query('SELECT remoteId,name,description,updatedAt,archived FROM contact_groups WHERE tenant_id=? ORDER BY remoteId',[req.tenant.tenantId]);
     const [contacts]=await pool.query('SELECT remoteId,name,phoneNumber,groupRemoteId,updatedAt,archived FROM contacts WHERE tenant_id=? ORDER BY remoteId',[req.tenant.tenantId]);
-    res.json({version:2,generatedAt:Date.now(),tenant:{id:req.tenant.tenantId,name:req.tenant.tenantName},groups,contacts});
+    const [memberships]=await pool.query('SELECT contactRemoteId,groupRemoteId FROM contact_group_members WHERE tenant_id=? ORDER BY contactRemoteId,groupRemoteId',[req.tenant.tenantId]);
+    const byContact=new Map();
+    for(const membership of memberships){const list=byContact.get(membership.contactRemoteId)||[];list.push(membership.groupRemoteId);byContact.set(membership.contactRemoteId,list);}
+    const contactsWithGroups=contacts.map(contact=>({...contact,groupRemoteIds:byContact.get(contact.remoteId)||[]}));
+    res.json({version:3,generatedAt:Date.now(),tenant:{id:req.tenant.tenantId,name:req.tenant.tenantName},groups,contacts:contactsWithGroups});
   }catch(e){console.error('contacts download failed:',e.message);res.status(503).json({version:2,error:'Contact data is temporarily unavailable. Please retry.'});}
 });
 
@@ -388,16 +396,29 @@ app.post('/api/contacts/upsert', tenantAuth(false), async(req,res)=>{
       const [existing]=await connection.execute('SELECT * FROM contacts WHERE remoteId=? AND tenant_id=?',[c.remoteId,tenantId]);
       const name=c.name??existing[0]?.name??'';
       const phone=normalizePhone(c.phoneNumber??existing[0]?.phoneNumber??'');
-      const groupId=Object.prototype.hasOwnProperty.call(c,'groupRemoteId')?(c.groupRemoteId||null):(existing[0]?.groupRemoteId??null);
-      if(groupId){
-        const [groups]=await connection.execute('SELECT remoteId FROM contact_groups WHERE remoteId=? AND tenant_id=?',[groupId,tenantId]);
-        if(!groups.length) throw Object.assign(new Error('Selected group does not belong to this organisation.'),{statusCode:400});
+      const requestedGroupIds=Array.isArray(c.groupRemoteIds)
+        ? [...new Set(c.groupRemoteIds.map(id=>String(id||'').trim()).filter(Boolean))]
+        : (Object.prototype.hasOwnProperty.call(c,'groupRemoteId') && c.groupRemoteId ? [String(c.groupRemoteId)] : null);
+      const groupIds=requestedGroupIds===null ? null : requestedGroupIds;
+      if(groupIds && groupIds.length){
+        const placeholders=groupIds.map(()=>'?').join(',');
+        const [groups]=await connection.execute(`SELECT remoteId FROM contact_groups WHERE tenant_id=? AND remoteId IN (${placeholders})`,[tenantId,...groupIds]);
+        if(groups.length!==groupIds.length) throw Object.assign(new Error('One or more selected groups do not belong to this organisation.'),{statusCode:400});
       }
       const archived=c.archived!=null?(c.archived?1:0):(existing[0]?.archived??0);
       const ts=Number(c.updatedAt)||now;
+      const legacyGroupId=groupIds===null ? (existing[0]?.groupRemoteId??null) : (groupIds[0]||null);
       if(existing.length){
-        if(ts>=Number(existing[0].updatedAt||0)) await connection.execute('UPDATE contacts SET name=?,phoneNumber=?,groupRemoteId=?,updatedAt=?,archived=? WHERE remoteId=? AND tenant_id=?',[name,phone,groupId,ts,archived,c.remoteId,tenantId]);
-      } else await connection.execute('INSERT INTO contacts (remoteId,name,phoneNumber,groupRemoteId,updatedAt,archived,tenant_id) VALUES (?,?,?,?,?,?,?)',[c.remoteId,name,phone,groupId,ts,archived,tenantId]);
+        if(ts>=Number(existing[0].updatedAt||0)) await connection.execute('UPDATE contacts SET name=?,phoneNumber=?,groupRemoteId=?,updatedAt=?,archived=? WHERE remoteId=? AND tenant_id=?',[name,phone,legacyGroupId,ts,archived,c.remoteId,tenantId]);
+      } else await connection.execute('INSERT INTO contacts (remoteId,name,phoneNumber,groupRemoteId,updatedAt,archived,tenant_id) VALUES (?,?,?,?,?,?,?)',[c.remoteId,name,phone,legacyGroupId,ts,archived,tenantId]);
+      if(groupIds!==null){
+        // Membership updates are additive: older memberships are never removed by a stale client snapshot.
+        for(const groupId of groupIds){
+          await connection.execute('INSERT IGNORE INTO contact_group_members (tenant_id,contactRemoteId,groupRemoteId,createdAt) VALUES (?,?,?,?)',[tenantId,c.remoteId,groupId,ts]);
+        }
+      } else if(legacyGroupId){
+        await connection.execute('INSERT IGNORE INTO contact_group_members (tenant_id,contactRemoteId,groupRemoteId,createdAt) VALUES (?,?,?,?)',[tenantId,c.remoteId,legacyGroupId,ts]);
+      }
     }
     await connection.commit();
     return res.json({ok:true});
@@ -411,61 +432,48 @@ app.post('/api/contacts/upsert', tenantAuth(false), async(req,res)=>{
 
 app.post('/api/contacts/bulk-import', adminVerify, async(req,res)=>{
   const rows=Array.isArray(req.body?.contacts)?req.body.contacts:[];
-  const groupRemoteId=req.body?.groupRemoteId||null;
+  const groupRemoteId=String(req.body?.groupRemoteId||'').trim();
   const tenantId=req.tenant.tenantId;
   if(rows.length===0) return res.status(400).json({error:'No contact rows supplied.'});
   if(rows.length>2000) return res.status(413).json({error:'Import is limited to 2,000 rows per request.'});
+  if(!groupRemoteId) return res.status(400).json({error:'Select an active group before importing contacts.'});
   let connection;
-  const result={received:rows.length, imported:0, duplicates:0, invalid:0, failed:0, details:[]};
+  const result={received:rows.length,imported:0,assigned:0,alreadyInGroup:0,duplicates:0,invalid:0,failed:0,details:[]};
   const seen=new Set();
   try{
     connection=await pool.getConnection();
     await connection.beginTransaction();
-    if(groupRemoteId){
-      const [groups]=await connection.execute('SELECT remoteId FROM contact_groups WHERE remoteId=? AND tenant_id=? AND archived=0',[groupRemoteId,tenantId]);
-      if(!groups.length){ await connection.rollback(); return res.status(400).json({error:'Selected group does not exist or is archived.'}); }
-    }
+    const [groups]=await connection.execute('SELECT remoteId FROM contact_groups WHERE remoteId=? AND tenant_id=? AND archived=0',[groupRemoteId,tenantId]);
+    if(!groups.length){await connection.rollback();return res.status(400).json({error:'Selected group does not exist or is archived.'});}
     for(let i=0;i<rows.length;i++){
-      const row=rows[i]||{};
-      const raw=String(row.phoneNumber??'').trim();
-      const digits=raw.replace(/[^0-9]/g,'');
+      const row=rows[i]||{}, raw=String(row.phoneNumber??'').trim(), digits=raw.replace(/[^0-9]/g,'');
       let phone='';
-      if(digits.startsWith('254') && digits.length===12) phone='+'+digits;
-      else if(digits.startsWith('0') && digits.length===10) phone='+254'+digits.slice(1);
-      else if((digits.startsWith('7')||digits.startsWith('1')) && digits.length===9) phone='+254'+digits;
-      if(!phone){
-        result.invalid++;
-        result.details.push({row:row.rowNumber??i+1,phone:raw,status:'invalid',reason:'Use a valid Kenyan mobile number (07…, 01…, 254… or +254…).'});
-        continue;
-      }
-      if(seen.has(phone)){
-        result.duplicates++;
-        result.details.push({row:row.rowNumber??i+1,phone,status:'duplicate',reason:'Repeated in this file.'});
-        continue;
-      }
+      if(digits.startsWith('254')&&digits.length===12)phone='+'+digits;
+      else if(digits.startsWith('0')&&digits.length===10)phone='+254'+digits.slice(1);
+      else if((digits.startsWith('7')||digits.startsWith('1'))&&digits.length===9)phone='+254'+digits;
+      const rowNumber=row.rowNumber??i+1;
+      if(!phone){result.invalid++;result.details.push({row:rowNumber,phone:raw,status:'invalid',reason:'Use a valid Kenyan mobile number (07…, 01…, 254… or +254…).'});continue;}
+      if(seen.has(phone)){result.duplicates++;result.details.push({row:rowNumber,phone,status:'duplicate_in_file',reason:'Repeated in this file.'});continue;}
       seen.add(phone);
-      const [existing]=await connection.execute('SELECT remoteId FROM contacts WHERE tenant_id=? AND phoneNumber=? LIMIT 1',[tenantId,phone]);
+      const [existing]=await connection.execute('SELECT remoteId FROM contacts WHERE tenant_id=? AND phoneNumber=? LIMIT 1 FOR UPDATE',[tenantId,phone]);
       if(existing.length){
-        result.duplicates++;
-        result.details.push({row:row.rowNumber??i+1,phone,status:'duplicate',reason:'Already exists in the contact list.'});
+        const contactId=existing[0].remoteId;
+        const [membership]=await connection.execute('SELECT 1 FROM contact_group_members WHERE tenant_id=? AND contactRemoteId=? AND groupRemoteId=? LIMIT 1',[tenantId,contactId,groupRemoteId]);
+        if(membership.length){
+          result.alreadyInGroup++;
+          result.details.push({row:rowNumber,phone,status:'already_in_group'});
+        }else{
+          await connection.execute('INSERT INTO contact_group_members (tenant_id,contactRemoteId,groupRemoteId,createdAt) VALUES (?,?,?,?)',[tenantId,contactId,groupRemoteId,Date.now()]);
+          result.assigned++;
+          result.details.push({row:rowNumber,phone,status:'assigned_to_group'});
+        }
         continue;
       }
-      const name=String(row.name??'').trim()||phone;
-      try{
-        await connection.execute(
-          'INSERT INTO contacts (remoteId,name,phoneNumber,groupRemoteId,updatedAt,archived,tenant_id) VALUES (?,?,?,?,?,0,?)',
-          [randomUUID(),name,phone,groupRemoteId,Date.now(),tenantId]
-        );
-        result.imported++;
-        result.details.push({row:row.rowNumber??i+1,phone,status:'imported'});
-      }catch(e){
-        if(e.code==='ER_DUP_ENTRY'){
-          result.duplicates++;
-          result.details.push({row:row.rowNumber??i+1,phone,status:'duplicate',reason:'Number already exists.'});
-        }else{
-          throw e;
-        }
-      }
+      const name=String(row.name??'').trim()||phone, remoteId=randomUUID(), now=Date.now();
+      await connection.execute('INSERT INTO contacts (remoteId,name,phoneNumber,groupRemoteId,updatedAt,archived,tenant_id) VALUES (?,?,?,?,?,0,?)',[remoteId,name,phone,groupRemoteId,now,tenantId]);
+      await connection.execute('INSERT INTO contact_group_members (tenant_id,contactRemoteId,groupRemoteId,createdAt) VALUES (?,?,?,?)',[tenantId,remoteId,groupRemoteId,now]);
+      result.imported++;
+      result.details.push({row:rowNumber,phone,status:'imported'});
     }
     await connection.commit();
     return res.json(result);
