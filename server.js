@@ -316,8 +316,24 @@ app.get('/api/contacts.json', tenantAuth(false), async(req,res)=>{
     const [contacts]=await pool.query('SELECT remoteId,name,phoneNumber,groupRemoteId,updatedAt,archived FROM contacts WHERE tenant_id=? ORDER BY remoteId',[req.tenant.tenantId]);
     const [memberships]=await pool.query('SELECT contactRemoteId,groupRemoteId FROM contact_group_members WHERE tenant_id=? ORDER BY contactRemoteId,groupRemoteId',[req.tenant.tenantId]);
     const byContact=new Map();
-    for(const membership of memberships){const list=byContact.get(membership.contactRemoteId)||[];list.push(membership.groupRemoteId);byContact.set(membership.contactRemoteId,list);}
-    const contactsWithGroups=contacts.map(contact=>({...contact,groupRemoteIds:byContact.get(contact.remoteId)||[]}));
+    for(const membership of memberships){
+      const list=byContact.get(membership.contactRemoteId)||[];
+      if(!list.includes(membership.groupRemoteId)) list.push(membership.groupRemoteId);
+      byContact.set(membership.contactRemoteId,list);
+    }
+    // Backward compatibility: older/imported records may still have their
+    // group assignment only in contacts.groupRemoteId. Include that assignment
+    // in the API snapshot even when a membership row has not yet been created.
+    // Only expose group IDs that belong to this tenant and are present in the
+    // groups snapshot; this prevents stale or cross-tenant references.
+    const validGroupIds=new Set(groups.map(group=>group.remoteId));
+    const contactsWithGroups=contacts.map(contact=>{
+      const groupIds=byContact.get(contact.remoteId)||[];
+      if(contact.groupRemoteId && validGroupIds.has(contact.groupRemoteId) && !groupIds.includes(contact.groupRemoteId)){
+        groupIds.push(contact.groupRemoteId);
+      }
+      return {...contact,groupRemoteIds:groupIds};
+    });
     res.json({version:3,generatedAt:Date.now(),tenant:{id:req.tenant.tenantId,name:req.tenant.tenantName},groups,contacts:contactsWithGroups});
   }catch(e){console.error('contacts download failed:',e.message);res.status(503).json({version:2,error:'Contact data is temporarily unavailable. Please retry.'});}
 });
