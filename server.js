@@ -78,8 +78,9 @@ async function initDb() {
     console.error('Database initialization failed. Check DB_HOST, DB_PORT, DB_USER, DB_PASSWORD and DB_NAME, and confirm the database/user exist with privileges:', e.message);
   }
 }
-await initDb();
 
+// Passenger loads this ES module through its CommonJS loader. Keep database
+// initialisation asynchronous without top-level await, then start listening.
 // Tenant context comes only from a registered Android device token.
 const jwtSecret = () => process.env.JWT_SECRET || '';
 const isJwtConfigured = () => !!process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 32 && process.env.JWT_SECRET !== 'dev-secret';
@@ -471,4 +472,13 @@ app.get('/health', async(_,res)=>{
   }
 });
 
-app.listen(process.env.PORT||3000, ()=> console.log('PWA API on :'+(process.env.PORT||3000)+' -> welfare-pwa.smarternowhosting.co.ke'));
+initDb()
+  .then(() => {
+    app.listen(process.env.PORT || 3000, () => {
+      console.log('PWA API on :' + (process.env.PORT || 3000) + ' -> welfare-pwa.smarternowhosting.co.ke');
+    });
+  })
+  .catch(error => {
+    console.error('PWA startup failed:', error);
+    process.exit(1);
+  });
