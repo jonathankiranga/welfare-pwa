@@ -326,7 +326,7 @@ app.post('/api/contacts/import-phone', tenantAuth(false), async(req,res)=>{
     for(const item of incoming){
       const name=String(item?.name||'').trim().slice(0,255);
       const phone=normalizePhone(String(item?.phoneNumber||'').trim());
-      if(!phone || phone===String(item?.phoneNumber||'').trim() || !/^\+?[0-9]{9,15}$/.test(phone.replace(/^\+/,'+'))){
+      if(!phone || phone.replace(/[^0-9]/g,'').length<9 || phone.replace(/[^0-9]/g,'').length>15){
         invalid++;
         continue;
       }
