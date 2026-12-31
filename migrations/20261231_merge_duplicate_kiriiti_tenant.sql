@@ -56,8 +56,8 @@ BEGIN
       SET MESSAGE_TEXT = 'Duplicate phone numbers exist across the two tenants. Reconcile them before merging.';
   END IF;
 
-  -- Save every membership before changing parent tenant IDs. The newer empty
-  -- group ID is mapped to the original Kiriiti group ID.
+  -- Save memberships before changing parent tenant IDs. The original group ID
+  -- is mapped to the group ID already known by the Android installation.
   DROP TEMPORARY TABLE IF EXISTS tmp_kiriiti_memberships;
   CREATE TEMPORARY TABLE tmp_kiriiti_memberships AS
     SELECT
@@ -96,6 +96,19 @@ BEGIN
   SET groupRemoteId='c4c1d829-aa04-40a7-a436-7e5f22da95aa'
   WHERE tenant_id='c4b4c163-2ebc-4b3b-bcb1-7eb972682a12'
     AND groupRemoteId='d9ce5efb-c1da-4f54-b67d-428dd11c123f';
+
+  -- Keep the Android-known group ID, but retain the original group's
+  -- display name, description, timestamp and archive state.
+  UPDATE contact_groups AS target
+  JOIN contact_groups AS source
+    ON source.tenant_id=target.tenant_id
+   AND source.remoteId='d9ce5efb-c1da-4f54-b67d-428dd11c123f'
+  SET target.name=source.name,
+      target.description=source.description,
+      target.updatedAt=GREATEST(COALESCE(target.updatedAt,0),COALESCE(source.updatedAt,0)),
+      target.archived=source.archived
+  WHERE target.tenant_id='c4b4c163-2ebc-4b3b-bcb1-7eb972682a12'
+    AND target.remoteId='c4c1d829-aa04-40a7-a436-7e5f22da95aa';
 
   -- Retain the second group ID already known by Android. The original group
   -- is removed only after its memberships and legacy references are remapped.
