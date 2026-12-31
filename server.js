@@ -27,24 +27,27 @@ function normalizePhone(raw) {
 }
 
 function buildSsl() {
-  // TiDB Cloud requires TLS. Try CA file if present, else fallback to system CAs
-  try {
-    const caPath = process.env.TIDB_CA || './certs/tidb-ca.pem';
-    if (fs.existsSync(caPath)) return { ca: fs.readFileSync(caPath), minVersion: 'TLSv1.2', rejectUnauthorized: true };
-  } catch {}
+  // Local cPanel MySQL/MariaDB normally uses an unencrypted localhost socket.
+  // Enable TLS only when the hosting provider explicitly requires it.
+  const caPath = process.env.DB_CA;
+  if (caPath && fs.existsSync(caPath)) {
+    return { ca: fs.readFileSync(caPath), minVersion: 'TLSv1.2', rejectUnauthorized: true };
+  }
   return { minVersion: 'TLSv1.2', rejectUnauthorized: true };
 }
+const dbSsl = String(process.env.DB_SSL || '').toLowerCase() === 'true';
 const pool = mysql.createPool({
-  host: process.env.TIDB_HOST,
-  port: Number(process.env.TIDB_PORT || 4000),
-  user: process.env.TIDB_USER,
-  password: process.env.TIDB_PASS,
-  database: process.env.TIDB_DB,
-  ssl: process.env.TIDB_HOST ? buildSsl() : undefined,
-  waitForConnections: true, connectionLimit: 5
+  host: process.env.DB_HOST || 'localhost',
+  port: Number(process.env.DB_PORT || 3306),
+  user: process.env.DB_USER,
+  password: process.env.DB_PASSWORD,
+  database: process.env.DB_NAME,
+  ssl: dbSsl ? buildSsl() : undefined,
+  waitForConnections: true, connectionLimit: 5,
+  queueLimit: 0, enableKeepAlive: true
 });
 
-// Init tables — auto-create DB if missing (TiDB starts empty)
+// Create the application's base tables inside the database provisioned by the hosting panel.
 async function initDb() {
   try {
     await pool.query(`CREATE TABLE IF NOT EXISTS contact_groups (remoteId VARCHAR(36) PRIMARY KEY, name VARCHAR(255) NOT NULL, description TEXT, updatedAt BIGINT, archived TINYINT DEFAULT 0)`);
@@ -72,29 +75,7 @@ async function initDb() {
       console.warn('Phone normalization skipped:', migrateErr.message);
     }
   } catch (e) {
-    if (e.message.includes('Unknown database')) {
-      const dbName = process.env.TIDB_DB;
-      console.warn(`DB '${dbName}' not found — creating...`);
-      const tmpPool = mysql.createPool({
-        host: process.env.TIDB_HOST, port: Number(process.env.TIDB_PORT || 4000),
-        user: process.env.TIDB_USER, password: process.env.TIDB_PASS,
-        ssl: buildSsl(), waitForConnections: true, connectionLimit: 2
-      });
-      try {
-        await tmpPool.query(`CREATE DATABASE IF NOT EXISTS \`${dbName}\``);
-        console.log(`Created database ${dbName}, retrying init...`);
-        await tmpPool.end();
-        await pool.query(`CREATE TABLE IF NOT EXISTS contact_groups (remoteId VARCHAR(36) PRIMARY KEY, name VARCHAR(255) NOT NULL, description TEXT, updatedAt BIGINT, archived TINYINT DEFAULT 0)`);
-        await pool.query(`CREATE TABLE IF NOT EXISTS contacts (remoteId VARCHAR(36) PRIMARY KEY, name VARCHAR(255), phoneNumber VARCHAR(20), groupRemoteId VARCHAR(36), updatedAt BIGINT, archived TINYINT DEFAULT 0, FOREIGN KEY (groupRemoteId) REFERENCES contact_groups(remoteId), UNIQUE INDEX idx_phoneNumber (phoneNumber))`);
-        await pool.query(`CREATE TABLE IF NOT EXISTS device_bindings (api_key VARCHAR(64) PRIMARY KEY, bound_device_id VARCHAR(128), device_token VARCHAR(512), bound_at BIGINT, last_seen BIGINT)`);
-        await pool.query(`CREATE TABLE IF NOT EXISTS otp_challenges (api_key VARCHAR(64) PRIMARY KEY, otp_hash VARCHAR(128), expires_at BIGINT, attempts TINYINT DEFAULT 0)`);
-        await pool.query(`CREATE TABLE IF NOT EXISTS site_content (keyName VARCHAR(64) PRIMARY KEY, value TEXT, updatedAt BIGINT)`);
-      } catch (e2) {
-        console.warn('DB auto-create failed (create it manually in TiDB Dashboard):', e2.message);
-      } finally { try{ await tmpPool.end(); }catch{} }
-    } else {
-      console.warn('DB init skipped (set TIDB_* env vars on Render):', e.message);
-    }
+    console.error('Database initialization failed. Check DB_HOST, DB_PORT, DB_USER, DB_PASSWORD and DB_NAME, and confirm the database/user exist with privileges:', e.message);
   }
 }
 await initDb();
@@ -498,7 +479,7 @@ app.get('/health', async(_,res)=>{
   }catch(e){
     const tenantSchemaError=/tenant|unknown column|doesn't exist|does not exist/i.test(e.message);
     if(tenantSchemaError) return res.status(503).json({ok:false,db:true,tenant_schema:false,warning:'The multi-tenant database migration has not been applied or is incomplete.'});
-    return res.status(503).json({ok:false,db:false,warning:'Database is unavailable. Check TIDB_* configuration.'});
+    return res.status(503).json({ok:false,db:false,warning:'Database is unavailable. Check the DB_* configuration and hosting database privileges.'});
   }
 });
 
