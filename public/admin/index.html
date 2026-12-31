@@ -71,14 +71,14 @@ button.outline{background:#fff;color:var(--primary);border:1px solid var(--prima
     <button id="importButton" onclick="runImport()" disabled>Import Valid Contacts</button>
     <p id="importStatus" role="status" style="font-size:13px"></p>
   </div>
-  <div class="card">
-    <h3>Device Binding</h3>
-    <p id="deviceStatus">Loading…</p>
-    <button class="outline" onclick="loadDevice()">Refresh</button>
-    <p style="color:var(--muted);font-size:13px">Tenant reassignment is a controlled reset. This revokes the selected device immediately. The user must then clear the app data on that phone before registering it with another organisation.</p>
-    <input id="deviceResetId" placeholder="Exact device ID to reset"/>
-    <button class="outline" onclick="resetDeviceBinding()">Revoke device binding for reset</button>
-    <p id="deviceResetStatus" style="font-size:13px"></p>
+  <div class="card" id="deviceCard">
+    <h3>Registered Android Devices</h3>
+    <p style="color:var(--muted);font-size:13px">Devices registered to this organisation. To move a phone to another organisation, revoke it here, then clear the welfare app's storage on that phone before registering it again.</p>
+    <button class="outline" onclick="loadDevice()">Refresh Devices</button>
+    <p id="deviceStatus" role="status" style="font-size:13px">Loading…</p>
+    <div style="overflow-x:auto"><table id="deviceTable"><tr><th>Device ID</th><th>Status</th><th>Registered</th><th>Last Seen</th><th>Action</th></tr></table></div>
+    <p id="deviceResetStatus" role="status" style="font-size:13px"></p>
+    <p style="font-size:13px;color:var(--muted)"><strong>After revocation:</strong> On the phone, open Android Settings → Apps → welfare messaging app powered by Smarternow → Storage → Clear storage/data. This removes the old organisation's app data and registration. It does not delete contacts from the phone's native Contacts app. Open the app again to register it with the new organisation.</p>
   </div>
   <div class="card" id="registrationCard">
     <h3>Android Device Registration</h3>
@@ -258,17 +258,16 @@ async function runImport(){
   finally{button.disabled=false;button.textContent='Import Valid Contacts';}
 }
 
-async function resetDeviceBinding(){
-  const deviceId=document.getElementById('deviceResetId').value.trim();
+async function resetDeviceBinding(deviceId){
   const status=document.getElementById('deviceResetStatus');
-  if(!deviceId){status.textContent='Enter the exact device ID first.';return;}
-  if(!confirm('This immediately revokes the device token. The phone must have its app data cleared before it can register to another organisation. Continue?'))return;
-  status.textContent='Revoking…';
+  if(!deviceId){status.textContent='Select a registered device to revoke.';return;}
+  if(!confirm('Revoke this device now? It will no longer be able to access this organisation. The user must then clear the welfare app storage on the phone before registering it with another organisation.'))return;
+  status.textContent='Revoking device…';
   try{
     const result=await api('/api/tenant/device/reset',{method:'POST',body:JSON.stringify({device_id:deviceId})});
-    status.textContent=result.message||'Binding revoked. Clear app data on that phone before registering it again.';
-    loadDevice();
-  }catch(e){status.textContent='Reset failed: '+e.message;}
+    status.textContent=(result.message||'Device binding revoked.')+' Clear the app storage on the phone before registering it again.';
+    await loadDevice();
+  }catch(e){status.textContent='Revocation failed: '+e.message;}
 }
 async function loadTenants(){
   if(!adminToken||!platformAdmin)return;
@@ -352,14 +351,38 @@ async function revokeRegistrationCode(){
 }
 async function loadDevice(){
   if(!adminToken)return;
+  const status=document.getElementById('deviceStatus');
+  const table=document.getElementById('deviceTable');
   const selectedTenantId=document.getElementById('selectedTenantId')?.value.trim();
   if(platformAdmin && !selectedTenantId){
-    document.getElementById('deviceStatus').innerText='Select an organisation to view its registered Android devices.';
+    status.textContent='Select an organisation to view its registered Android devices.';
     return;
   }
+  status.textContent='Loading registered devices…';
   try{
-    const r=await api('/api/device/status'); document.getElementById('deviceStatus').innerText=JSON.stringify(r);
-  }catch(e){ document.getElementById('deviceStatus').innerText='Device status: '+e.message; }
+    const result=await api('/api/device/status');
+    const devices=Array.isArray(result.devices)?result.devices:[];
+    table.innerHTML='<tr><th>Device ID</th><th>Status</th><th>Registered</th><th>Last Seen</th><th>Action</th></tr>';
+    if(!devices.length){
+      const row=document.createElement('tr'),cell=document.createElement('td');
+      cell.colSpan=5;cell.textContent='No Android devices are registered to this organisation.';
+      row.appendChild(cell);table.appendChild(row);
+    }
+    devices.forEach(device=>{
+      const row=document.createElement('tr');
+      const idCell=document.createElement('td');idCell.textContent=device.device_id||'';row.appendChild(idCell);
+      const statusCell=document.createElement('td');statusCell.textContent=device.status||'';row.appendChild(statusCell);
+      const dateCell=document.createElement('td');dateCell.textContent=device.bound_at?new Date(Number(device.bound_at)).toLocaleString():'—';row.appendChild(dateCell);
+      const seenCell=document.createElement('td');seenCell.textContent=device.last_seen?new Date(Number(device.last_seen)).toLocaleString():'—';row.appendChild(seenCell);
+      const actionCell=document.createElement('td');
+      if(device.status==='active'){
+        const button=document.createElement('button');button.className='outline';button.textContent='Revoke';
+        button.addEventListener('click',()=>resetDeviceBinding(device.device_id));actionCell.appendChild(button);
+      }else{actionCell.textContent='Revoked';}
+      row.appendChild(actionCell);table.appendChild(row);
+    });
+    status.textContent=devices.length+' device(s) found for '+(result.tenant?.name||'this organisation')+'.';
+  }catch(e){status.textContent='Device status could not be loaded: '+e.message;}
 }
 async function loadHomepageEditor(){
   if(!adminToken)return;
