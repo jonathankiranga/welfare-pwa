@@ -45,15 +45,24 @@ BEGIN
       SET MESSAGE_TEXT = 'Expected both known Kiriiti group records. No changes made.';
   END IF;
 
+  -- The destination has a tenant-scoped unique phone index. Check the
+  -- combined data set, including duplicates already inside either tenant,
+  -- before changing any tenant IDs.
   SELECT COUNT(*) INTO v_count
-  FROM contacts a
-  JOIN contacts b ON b.phoneNumber=a.phoneNumber AND b.remoteId<>a.remoteId
-  WHERE a.tenant_id='00000000-0000-4000-8000-000000000001'
-    AND b.tenant_id='c4b4c163-2ebc-4b3b-bcb1-7eb972682a12'
-    AND a.phoneNumber IS NOT NULL AND a.phoneNumber<>'';
+  FROM (
+    SELECT phoneNumber
+    FROM contacts
+    WHERE tenant_id IN (
+      '00000000-0000-4000-8000-000000000001',
+      'c4b4c163-2ebc-4b3b-bcb1-7eb972682a12'
+    )
+      AND phoneNumber IS NOT NULL AND phoneNumber<>''
+    GROUP BY phoneNumber
+    HAVING COUNT(*) > 1
+  ) AS duplicate_phones;
   IF v_count <> 0 THEN
     SIGNAL SQLSTATE '45000'
-      SET MESSAGE_TEXT = 'Duplicate phone numbers exist across the two tenants. Reconcile them before merging.';
+      SET MESSAGE_TEXT = 'Duplicate phone numbers exist in the combined tenant data. Reconcile them before merging.';
   END IF;
 
   -- Save memberships before changing parent tenant IDs. The original group ID
