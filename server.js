@@ -502,4 +502,4 @@ app.get('/health', async(_,res)=>{
   }
 });
 
-app.listen(process.env.PORT||3000, ()=> console.log('PWA API on :'+(process.env.PORT||3000)+' -> welfare.smarternowapps.co.ke'));
+app.listen(process.env.PORT||3000, ()=> console.log('PWA API on :'+(process.env.PORT||3000)+' -> welfare-pwa.smarternowhosting.co.ke'));
