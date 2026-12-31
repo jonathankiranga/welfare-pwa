@@ -62,8 +62,23 @@ async function initDb() {
   try {
     await pool.query(`CREATE TABLE IF NOT EXISTS contact_groups (remoteId VARCHAR(36) PRIMARY KEY, name VARCHAR(255) NOT NULL, description TEXT, updatedAt BIGINT, archived TINYINT DEFAULT 0)`);
     await pool.query(`CREATE TABLE IF NOT EXISTS contacts (remoteId VARCHAR(36) PRIMARY KEY, name VARCHAR(255), phoneNumber VARCHAR(20), groupRemoteId VARCHAR(36), updatedAt BIGINT, archived TINYINT DEFAULT 0, FOREIGN KEY (groupRemoteId) REFERENCES contact_groups(remoteId), UNIQUE INDEX idx_phoneNumber (phoneNumber))`);
+    // Composite tenant keys let the database reject cross-organisation memberships.
+    const [contactKey]=await pool.query("SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='contacts' AND INDEX_NAME='uq_contacts_tenant_remote' LIMIT 1");
+    if(!contactKey.length) await pool.query('ALTER TABLE contacts ADD UNIQUE INDEX uq_contacts_tenant_remote (tenant_id,remoteId)');
+    const [groupKey]=await pool.query("SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='contact_groups' AND INDEX_NAME='uq_contact_groups_tenant_remote' LIMIT 1");
+    if(!groupKey.length) await pool.query('ALTER TABLE contact_groups ADD UNIQUE INDEX uq_contact_groups_tenant_remote (tenant_id,remoteId)');
     // Many-to-many memberships. groupRemoteId remains only as a legacy compatibility field.
-    await pool.query(`CREATE TABLE IF NOT EXISTS contact_group_members (tenant_id VARCHAR(36) NOT NULL, contactRemoteId VARCHAR(36) NOT NULL, groupRemoteId VARCHAR(36) NOT NULL, createdAt BIGINT NOT NULL, PRIMARY KEY (tenant_id,contactRemoteId,groupRemoteId), INDEX idx_cgm_group (tenant_id,groupRemoteId), INDEX idx_cgm_contact (tenant_id,contactRemoteId))`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS contact_group_members (
+      tenant_id VARCHAR(36) NOT NULL,
+      contactRemoteId VARCHAR(36) NOT NULL,
+      groupRemoteId VARCHAR(36) NOT NULL,
+      createdAt BIGINT NOT NULL,
+      PRIMARY KEY (tenant_id,contactRemoteId,groupRemoteId),
+      INDEX idx_cgm_group (tenant_id,groupRemoteId),
+      INDEX idx_cgm_contact (tenant_id,contactRemoteId),
+      CONSTRAINT fk_cgm_contact_tenant FOREIGN KEY (tenant_id,contactRemoteId) REFERENCES contacts(tenant_id,remoteId) ON DELETE CASCADE,
+      CONSTRAINT fk_cgm_group_tenant FOREIGN KEY (tenant_id,groupRemoteId) REFERENCES contact_groups(tenant_id,remoteId) ON DELETE CASCADE
+    )`);
     // Idempotently migrate every legacy single-group assignment into the membership table.
     await pool.query(`INSERT IGNORE INTO contact_group_members (tenant_id,contactRemoteId,groupRemoteId,createdAt) SELECT tenant_id,remoteId,groupRemoteId,COALESCE(updatedAt,UNIX_TIMESTAMP()*1000) FROM contacts WHERE tenant_id IS NOT NULL AND groupRemoteId IS NOT NULL`);
     await pool.query(`CREATE TABLE IF NOT EXISTS device_bindings (api_key VARCHAR(64) PRIMARY KEY, bound_device_id VARCHAR(128), device_token VARCHAR(512), bound_at BIGINT, last_seen BIGINT)`);
