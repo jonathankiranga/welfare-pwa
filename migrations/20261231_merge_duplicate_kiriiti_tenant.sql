@@ -1,0 +1,143 @@
+-- Merge the accidentally duplicated Kiriiti/Kiriti tenant records.
+-- Canonical tenant ID is the currently provisioned tenant:
+--   c4b4c163-2ebc-4b3b-bcb1-7eb972682a12
+-- This preserves the tenant ID already stored by the Android installation.
+-- The original 422 contacts are moved; no contacts are deleted or re-imported.
+--
+-- Run once against the production database after taking a verified backup.
+-- The procedure aborts and rolls back if either tenant/group is missing or if
+-- merging would create duplicate phone numbers within the canonical tenant.
+
+DELIMITER //
+
+DROP PROCEDURE IF EXISTS merge_duplicate_kiriiti_tenant//
+CREATE PROCEDURE merge_duplicate_kiriiti_tenant()
+BEGIN
+  DECLARE v_count INT DEFAULT 0;
+  DECLARE EXIT HANDLER FOR SQLEXCEPTION
+  BEGIN
+    ROLLBACK;
+    DROP TEMPORARY TABLE IF EXISTS tmp_kiriiti_memberships;
+    RESIGNAL;
+  END;
+
+  START TRANSACTION;
+
+  SELECT COUNT(*) INTO v_count
+  FROM tenants
+  WHERE tenant_id IN (
+    '00000000-0000-4000-8000-000000000001',
+    'c4b4c163-2ebc-4b3b-bcb1-7eb972682a12'
+  );
+  IF v_count <> 2 THEN
+    SIGNAL SQLSTATE '45000'
+      SET MESSAGE_TEXT = 'Expected both Kiriiti tenant records. No changes made.';
+  END IF;
+
+  SELECT COUNT(*) INTO v_count
+  FROM contact_groups
+  WHERE (tenant_id='00000000-0000-4000-8000-000000000001'
+         AND remoteId='d9ce5efb-c1da-4f54-b67d-428dd11c123f')
+     OR (tenant_id='c4b4c163-2ebc-4b3b-bcb1-7eb972682a12'
+         AND remoteId='c4c1d829-aa04-40a7-a436-7e5f22da95aa');
+  IF v_count <> 2 THEN
+    SIGNAL SQLSTATE '45000'
+      SET MESSAGE_TEXT = 'Expected both known Kiriiti group records. No changes made.';
+  END IF;
+
+  SELECT COUNT(*) INTO v_count
+  FROM contacts a
+  JOIN contacts b ON b.phoneNumber=a.phoneNumber AND b.remoteId<>a.remoteId
+  WHERE a.tenant_id='00000000-0000-4000-8000-000000000001'
+    AND b.tenant_id='c4b4c163-2ebc-4b3b-bcb1-7eb972682a12'
+    AND a.phoneNumber IS NOT NULL AND a.phoneNumber<>'';
+  IF v_count <> 0 THEN
+    SIGNAL SQLSTATE '45000'
+      SET MESSAGE_TEXT = 'Duplicate phone numbers exist across the two tenants. Reconcile them before merging.';
+  END IF;
+
+  -- Save every membership before changing parent tenant IDs. The newer empty
+  -- group ID is mapped to the original Kiriiti group ID.
+  DROP TEMPORARY TABLE IF EXISTS tmp_kiriiti_memberships;
+  CREATE TEMPORARY TABLE tmp_kiriiti_memberships AS
+    SELECT
+      contactRemoteId,
+      CASE
+        WHEN groupRemoteId='c4c1d829-aa04-40a7-a436-7e5f22da95aa'
+          THEN 'd9ce5efb-c1da-4f54-b67d-428dd11c123f'
+        ELSE groupRemoteId
+      END AS groupRemoteId,
+      createdAt
+    FROM contact_group_members
+    WHERE tenant_id IN (
+      '00000000-0000-4000-8000-000000000001',
+      'c4b4c163-2ebc-4b3b-bcb1-7eb972682a12'
+    );
+
+  -- Remove child rows temporarily because the membership table has composite
+  -- tenant-aware foreign keys to contacts and contact_groups.
+  DELETE FROM contact_group_members
+  WHERE tenant_id IN (
+    '00000000-0000-4000-8000-000000000001',
+    'c4b4c163-2ebc-4b3b-bcb1-7eb972682a12'
+  );
+
+  -- Move all original tenant data into the tenant ID already held by Android.
+  UPDATE contacts
+  SET tenant_id='c4b4c163-2ebc-4b3b-bcb1-7eb972682a12'
+  WHERE tenant_id='00000000-0000-4000-8000-000000000001';
+
+  UPDATE contact_groups
+  SET tenant_id='c4b4c163-2ebc-4b3b-bcb1-7eb972682a12'
+  WHERE tenant_id='00000000-0000-4000-8000-000000000001';
+
+  -- Point legacy single-group fields at the retained original group.
+  UPDATE contacts
+  SET groupRemoteId='d9ce5efb-c1da-4f54-b67d-428dd11c123f'
+  WHERE tenant_id='c4b4c163-2ebc-4b3b-bcb1-7eb972682a12'
+    AND groupRemoteId='c4c1d829-aa04-40a7-a436-7e5f22da95aa';
+
+  -- The original group (with the 422 contacts) is retained. The duplicate
+  -- second group is removed only after its memberships have been remapped.
+  DELETE FROM contact_groups
+  WHERE tenant_id='c4b4c163-2ebc-4b3b-bcb1-7eb972682a12'
+    AND remoteId='c4c1d829-aa04-40a7-a436-7e5f22da95aa';
+
+  UPDATE tenant_device_bindings
+  SET tenant_id='c4b4c163-2ebc-4b3b-bcb1-7eb972682a12'
+  WHERE tenant_id='00000000-0000-4000-8000-000000000001';
+
+  UPDATE tenant_registration_codes
+  SET tenant_id='c4b4c163-2ebc-4b3b-bcb1-7eb972682a12'
+  WHERE tenant_id='00000000-0000-4000-8000-000000000001';
+
+  INSERT IGNORE INTO contact_group_members
+    (tenant_id,contactRemoteId,groupRemoteId,createdAt)
+  SELECT
+    'c4b4c163-2ebc-4b3b-bcb1-7eb972682a12',
+    contactRemoteId,groupRemoteId,createdAt
+  FROM tmp_kiriiti_memberships;
+
+  -- Remove the now-empty legacy tenant and standardise the surviving identity.
+  DELETE FROM tenants
+  WHERE tenant_id='00000000-0000-4000-8000-000000000001';
+
+  UPDATE tenants
+  SET name='Kiriiti', slug='kiriiti', updated_at=UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000
+  WHERE tenant_id='c4b4c163-2ebc-4b3b-bcb1-7eb972682a12';
+
+  DROP TEMPORARY TABLE IF EXISTS tmp_kiriiti_memberships;
+  COMMIT;
+END//
+
+CALL merge_duplicate_kiriiti_tenant()//
+DROP PROCEDURE IF EXISTS merge_duplicate_kiriiti_tenant//
+
+DELIMITER ;
+
+-- Verify after execution:
+-- SELECT tenant_id,name,slug,status FROM tenants;
+-- SELECT tenant_id,COUNT(*) AS contacts FROM contacts GROUP BY tenant_id;
+-- SELECT tenant_id,COUNT(*) AS groups FROM contact_groups GROUP BY tenant_id;
+-- SELECT tenant_id,COUNT(*) AS memberships FROM contact_group_members GROUP BY tenant_id;
+-- SELECT tenant_id,device_id,status FROM tenant_device_bindings;
