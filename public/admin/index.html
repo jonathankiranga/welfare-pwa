@@ -114,7 +114,11 @@ async function adminLogin(){
 async function api(path, opts={}){
   opts.headers=Object.assign({'Content-Type':'application/json','X-Admin-Token':adminToken}, opts.headers||{});
   const tenantId=document.getElementById('selectedTenantId')?.value.trim();
-  if(tenantId)opts.headers['X-Tenant-ID']=tenantId;
+  // Organisation creation is platform-wide and must not inherit a previously
+  // selected tenant ID; the server would otherwise try to look up that tenant
+  // before reaching the creation endpoint.
+  const isTenantCreation=path==='/api/tenants' && String(opts.method||'GET').toUpperCase()==='POST';
+  if(tenantId && !isTenantCreation)opts.headers['X-Tenant-ID']=tenantId;
   const r=await fetch(path,opts);
   const text=await r.text();
   if(!r.ok){
