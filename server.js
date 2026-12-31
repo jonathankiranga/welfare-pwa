@@ -308,6 +308,62 @@ app.post('/api/admin/login', async(req,res)=>{
   return res.json({token,expiresIn:43200,platform_admin:true});
 });
 
+// Import contacts read from an Android phone's native address book.
+// Phone numbers are matched within the authenticated tenant, so repeated imports
+// update the existing contact instead of creating duplicates. Existing group and
+// archive state are preserved for matches.
+app.post('/api/contacts/import-phone', tenantAuth(false), async(req,res)=>{
+  const incoming=req.body?.contacts;
+  if(!Array.isArray(incoming)) return res.status(400).json({error:'contacts must be an array.'});
+  if(incoming.length>2000) return res.status(413).json({error:'Import is limited to 2,000 contacts per request.'});
+  const tenantId=req.tenant.tenantId;
+  let connection;
+  try{
+    connection=await pool.getConnection();
+    await connection.beginTransaction();
+    let imported=0,updated=0,duplicates=0,invalid=0;
+    const seen=new Set();
+    for(const item of incoming){
+      const name=String(item?.name||'').trim().slice(0,255);
+      const phone=normalizePhone(String(item?.phoneNumber||'').trim());
+      if(!phone || phone===String(item?.phoneNumber||'').trim() || !/^\+?[0-9]{9,15}$/.test(phone.replace(/^\+/,'+'))){
+        invalid++;
+        continue;
+      }
+      const normalized=phone.startsWith('+')?phone:'+'+phone;
+      if(seen.has(normalized)){duplicates++;continue;}
+      seen.add(normalized);
+      const [matches]=await connection.execute(
+        'SELECT remoteId,name,groupRemoteId,updatedAt,archived FROM contacts WHERE tenant_id=? AND phoneNumber=? LIMIT 1 FOR UPDATE',
+        [tenantId,normalized]
+      );
+      if(matches.length){
+        const existing=matches[0];
+        if(name && name!==existing.name){
+          await connection.execute(
+            'UPDATE contacts SET name=?,updatedAt=? WHERE remoteId=? AND tenant_id=?',
+            [name,Math.max(Date.now(),Number(existing.updatedAt||0)+1),existing.remoteId,tenantId]
+          );
+          updated++;
+        }else duplicates++;
+        continue;
+      }
+      const remoteId=randomUUID(), now=Date.now();
+      await connection.execute(
+        'INSERT INTO contacts (remoteId,name,phoneNumber,groupRemoteId,updatedAt,archived,tenant_id) VALUES (?,?,?,?,?,?,?)',
+        [remoteId,name||normalized,normalized,null,now,0,tenantId]
+      );
+      imported++;
+    }
+    await connection.commit();
+    return res.json({ok:true,imported,updated,duplicates,invalid,total:incoming.length});
+  }catch(e){
+    try{if(connection) await connection.rollback();}catch{}
+    console.error('phone contacts import failed:',e.message);
+    return res.status(e.statusCode||503).json({error:'Phone contacts could not be imported. No partial import was saved.'});
+  }finally{if(connection) connection.release();}
+});
+
 app.post('/api/contacts/upsert', tenantAuth(false), async(req,res)=>{
   const connection=await pool.getConnection();
   try{
