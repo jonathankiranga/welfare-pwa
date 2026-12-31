@@ -86,6 +86,15 @@ const isJwtConfigured = () => !!process.env.JWT_SECRET && process.env.JWT_SECRET
 const hashToken = token => createHash('sha256').update(String(token)).digest('hex');
 async function resolveTenantContext(req) {
   if (!isJwtConfigured()) return null;
+  const adminToken=req.header('X-Admin-Token');
+  const selectedTenantId=String(req.header('X-Tenant-ID')||'').trim();
+  if(adminToken && selectedTenantId){
+    let admin; try{admin=jwt.verify(adminToken,jwtSecret());}catch{return null;}
+    if(admin.role==='platform_admin'){
+      const [tenantRows]=await pool.query("SELECT tenant_id,name FROM tenants WHERE tenant_id=? AND status='active' LIMIT 1",[selectedTenantId]);
+      if(tenantRows.length) return {tenantId:tenantRows[0].tenant_id,tenantName:tenantRows[0].name,authType:'platform_admin',username:admin.username};
+    }
+  }
   const token = req.header('X-Device-Token') || req.header('X-API-Key');
   if (!token) return null;
   let p; try { p = jwt.verify(token, jwtSecret()); } catch { return null; }
