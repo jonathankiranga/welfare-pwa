@@ -1,8 +1,8 @@
 -- Multi-tenant foundation migration for the Welfare PWA.
--- Target: TiDB / MySQL 8 compatible SQL.
+-- Target: MySQL 8 / MariaDB on SmarterNow Hosting.
 --
 -- SAFETY:
--- 1. Take a verified TiDB backup before running this migration.
+-- 1. Take a verified backup of the target MySQL/MariaDB database before running this migration.
 -- 2. Run against a staging database first and verify row counts.
 -- 3. This migration is additive except for replacing the global contact-phone
 --    unique index with a tenant-scoped unique index.
