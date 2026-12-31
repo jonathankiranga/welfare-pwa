@@ -1,6 +1,43 @@
 -- Read-only preflight for 20261231_merge_duplicate_kiriiti_tenant.sql.
--- Run these queries against the production database BEFORE running the merge.
--- This file performs no INSERT, UPDATE, DELETE, ALTER, or DROP operations.
+-- Run these queries against the production application database BEFORE running
+-- the merge. This file performs no INSERT, UPDATE, DELETE, ALTER, or DROP.
+--
+-- IMPORTANT: phpMyAdmin may have information_schema selected. The application
+-- tables (tenants, contacts, etc.) do NOT exist in information_schema. Run
+-- section 0 FIRST, by itself. If selected_database is NULL, information_schema,
+-- mysql, performance_schema, or sys, STOP. In phpMyAdmin click the actual
+-- welfare PWA database in the LEFT sidebar, then rerun section 0. Only after
+-- selected_database shows the welfare PWA database should you run sections 1-7.
+--
+-- Section 0 also lists schemas containing the expected application tables to
+-- help identify the correct database. Do not guess a database name.
+
+-- 0A. Confirm the database currently selected in phpMyAdmin.
+SELECT DATABASE() AS selected_database;
+
+-- 0B. Discover candidate application databases containing the required tables.
+-- This query is safe even when information_schema is the selected database.
+SELECT TABLE_SCHEMA,
+       SUM(TABLE_NAME='tenants') AS has_tenants,
+       SUM(TABLE_NAME='contacts') AS has_contacts,
+       SUM(TABLE_NAME='contact_groups') AS has_contact_groups,
+       SUM(TABLE_NAME='contact_group_members') AS has_memberships,
+       SUM(TABLE_NAME='tenant_device_bindings') AS has_device_bindings,
+       SUM(TABLE_NAME='tenant_registration_codes') AS has_registration_codes
+FROM information_schema.TABLES
+WHERE TABLE_SCHEMA NOT IN
+      ('information_schema','mysql','performance_schema','sys')
+  AND TABLE_NAME IN
+      ('tenants','contacts','contact_groups','contact_group_members',
+       'tenant_device_bindings','tenant_registration_codes')
+GROUP BY TABLE_SCHEMA
+HAVING has_tenants=1
+ORDER BY TABLE_SCHEMA;
+
+-- IMPORTANT: Stop after section 0 if the selected database is not the
+-- application database. Select the correct database in phpMyAdmin and then
+-- execute sections 1-7. Do not run the merge migration until the preflight
+-- results have been reviewed.
 
 -- 1. Confirm the exact two tenant records.
 SELECT tenant_id,name,slug,status
