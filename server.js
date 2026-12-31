@@ -80,19 +80,12 @@ async function initDb() {
 }
 await initDb();
 
-// Tenant context is always resolved from a verified admin session or device token.
+// Tenant context comes only from a registered Android device token.
 const jwtSecret = () => process.env.JWT_SECRET || '';
 const isJwtConfigured = () => !!process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 32 && process.env.JWT_SECRET !== 'dev-secret';
 const hashToken = token => createHash('sha256').update(String(token)).digest('hex');
 async function resolveTenantContext(req) {
   if (!isJwtConfigured()) return null;
-  const adminToken = req.header('X-Admin-Token');
-  if (adminToken) {
-    let p; try { p = jwt.verify(adminToken, jwtSecret()); } catch { return null; }
-    if (p.role !== 'admin' || !p.tenant_id) return null;
-    const [rows] = await pool.query("SELECT tenant_id,name FROM tenants WHERE tenant_id=? AND status='active' LIMIT 1", [p.tenant_id]);
-    return rows.length ? {tenantId:rows[0].tenant_id,tenantName:rows[0].name,authType:'admin',username:p.username} : null;
-  }
   const token = req.header('X-Device-Token') || req.header('X-API-Key');
   if (!token) return null;
   let p; try { p = jwt.verify(token, jwtSecret()); } catch { return null; }
@@ -102,13 +95,12 @@ async function resolveTenantContext(req) {
   await pool.query('UPDATE tenant_device_bindings SET last_seen=? WHERE device_id=? AND device_token_hash=?',[Date.now(),p.device_id,hashToken(token)]);
   return {tenantId:rows[0].tenant_id,tenantName:rows[0].tenant_name,authType:'device',deviceId:p.device_id};
 }
-function tenantAuth(adminOnly=false) {
+function tenantAuth() {
   return async (req,res,next) => {
-    try { const ctx=await resolveTenantContext(req); if(!ctx || (adminOnly && ctx.authType!=='admin')) return res.status(401).json({error:'Valid tenant authentication is required.'}); req.tenant=ctx; return next(); }
+    try { const ctx=await resolveTenantContext(req); if(!ctx) return res.status(401).json({error:'A registered device is required.'}); req.tenant=ctx; return next(); }
     catch(e) { console.error('tenant authentication failed:',e.message); return res.status(503).json({error:'Tenant authentication is temporarily unavailable.'}); }
   };
 }
-const adminVerify = tenantAuth(true);
 function platformAdminVerify(req,res,next){
   try{
     if(!isJwtConfigured()) throw new Error('JWT secret is not configured');
@@ -118,6 +110,8 @@ function platformAdminVerify(req,res,next){
     return next();
   }catch{return res.status(401).json({error:'Platform administrator sign-in required.'});}
 }
+const adminVerify = platformAdminVerify;
+
 // --- device lock + self-service OTP ---
 app.post('/api/device/register', async(req,res)=>{
   if(!isJwtConfigured()) return res.status(503).json({error:'Device registration is not configured. Set a private JWT_SECRET on the hosting service.'});
@@ -237,35 +231,12 @@ app.get('/api/contacts.json', tenantAuth(false), async(req,res)=>{
 
 app.post('/api/admin/login', async(req,res)=>{
   const {username,password}=req.body||{};
-  const tenantSlug=String(req.body?.tenant_slug||'').trim().toLowerCase();
-  if(!isJwtConfigured())
-    return res.status(503).json({error:'Admin login is not configured. Set a private JWT_SECRET on the hosting service.'});
-  if(typeof username!=='string'||typeof password!=='string'||!username||!password)
-    return res.status(400).json({error:'Username and password are required.'});
-  try{
-    if(username===process.env.PLATFORM_ADMIN_USER && password===process.env.PLATFORM_ADMIN_PASS && process.env.PLATFORM_ADMIN_USER && process.env.PLATFORM_ADMIN_PASS){
-      const token=jwt.sign({role:'platform_admin',username},jwtSecret(),{expiresIn:'12h'});
-      return res.json({token,expiresIn:43200,platform_admin:true});
-    }
-    if(!tenantSlug && username===process.env.ADMIN_USER && password===process.env.ADMIN_PASS){
-      const [legacyTenant]=await pool.query("SELECT tenant_id FROM tenants WHERE slug='kiriiti' AND status='active' LIMIT 1");
-      if(!legacyTenant.length) return res.status(503).json({error:'Initial Kiriiti tenant has not been provisioned.'});
-      const token=jwt.sign({role:'admin',username,tenant_id:legacyTenant[0].tenant_id},jwtSecret(),{expiresIn:'12h'});
-      return res.json({token,expiresIn:43200,tenant:{id:legacyTenant[0].tenant_id}});
-    }
-    let tenantId=null;
-    const [members]=tenantSlug
-      ? await pool.query("SELECT a.tenant_id,a.password_hash,a.role FROM tenant_admins a JOIN tenants t ON t.tenant_id=a.tenant_id WHERE a.username=? AND t.slug=? AND a.status='active' AND t.status='active'",[username,tenantSlug])
-      : await pool.query("SELECT a.tenant_id,a.password_hash,a.role FROM tenant_admins a JOIN tenants t ON t.tenant_id=a.tenant_id WHERE a.username=? AND a.status='active' AND t.status='active'",[username]);
-    const matches=[];
-    for(const m of members) if(await bcrypt.compare(password,m.password_hash)) matches.push(m);
-    if(matches.length===1 && matches[0].role==='admin') tenantId=matches[0].tenant_id;
-    else if(matches.length===1) return res.status(403).json({error:'This account does not have administrator permission.'});
-    else if(matches.length>1) return res.status(409).json({error:'Administrator belongs to multiple tenants; tenant-specific sign-in is required.'});
-    else return res.status(401).json({error:'Invalid username or password.'});
-    const token=jwt.sign({role:'admin',username,tenant_id:tenantId},jwtSecret(),{expiresIn:'12h'});
-    return res.json({token,expiresIn:43200,tenant:{id:tenantId}});
-  }catch(e){console.error('admin login failed:',e.message);return res.status(503).json({error:'Administrator sign-in is temporarily unavailable.'});}
+  if(!isJwtConfigured()) return res.status(503).json({error:'Administrator sign-in is not configured. Set a private JWT_SECRET.'});
+  if(typeof username!=='string'||typeof password!=='string'||!username||!password) return res.status(400).json({error:'Username and password are required.'});
+  if(username!==process.env.PLATFORM_ADMIN_USER || password!==process.env.PLATFORM_ADMIN_PASS || !process.env.PLATFORM_ADMIN_USER || !process.env.PLATFORM_ADMIN_PASS)
+    return res.status(401).json({error:'Invalid platform administrator username or password.'});
+  const token=jwt.sign({role:'platform_admin',username},jwtSecret(),{expiresIn:'12h'});
+  return res.json({token,expiresIn:43200,platform_admin:true});
 });
 
 app.post('/api/contacts/upsert', tenantAuth(false), async(req,res)=>{
@@ -400,22 +371,18 @@ app.get('/api/site-content', async(req,res)=>{
 app.post('/api/tenants', platformAdminVerify, async(req,res)=>{
   const name=String(req.body?.name||'').trim();
   const slug=String(req.body?.slug||'').trim().toLowerCase();
-  const username=String(req.body?.admin_username||'').trim();
-  const password=String(req.body?.admin_password||'');
-  if(name.length<2||name.length>255||!/^[a-z0-9][a-z0-9-]{1,78}[a-z0-9]$/.test(slug)||username.length<3||username.length>190||password.length<12)
-    return res.status(400).json({error:'Provide an organisation name, a 3–80 character slug, an administrator username, and a password of at least 12 characters.'});
+  if(name.length<2||name.length>255||!/^[a-z0-9][a-z0-9-]{1,78}[a-z0-9]$/.test(slug))
+    return res.status(400).json({error:'Provide an organisation name and a 3–80 character unique slug.'});
   const tenantId=randomUUID(), now=Date.now();
-  const passwordHash=await bcrypt.hash(password,12);
   const connection=await pool.getConnection();
   try{
     await connection.beginTransaction();
     await connection.execute("INSERT INTO tenants (tenant_id,name,slug,status,created_at,updated_at) VALUES (?,?,?,'active',?,?)",[tenantId,name,slug,now,now]);
-    await connection.execute("INSERT INTO tenant_admins (tenant_id,username,password_hash,role,status,created_at,updated_at) VALUES (?,?,?,'admin','active',?,?)",[tenantId,username,passwordHash,now,now]);
     await connection.commit();
-    return res.status(201).json({ok:true,tenant:{id:tenantId,name,slug},administrator:{username}});
+    return res.status(201).json({ok:true,tenant:{id:tenantId,name,slug}});
   }catch(e){
     try{await connection.rollback();}catch{}
-    if(e.code==='ER_DUP_ENTRY') return res.status(409).json({error:'That organisation slug or tenant administrator already exists.'});
+    if(e.code==='ER_DUP_ENTRY') return res.status(409).json({error:'That organisation slug already exists.'});
     console.error('tenant creation failed:',e.message);
     return res.status(500).json({error:'Could not create the organisation.'});
   }finally{connection.release();}
@@ -472,7 +439,6 @@ app.get('/health', async(_,res)=>{
     await pool.query('SELECT tenant_id FROM contact_groups LIMIT 0');
     await pool.query('SELECT tenant_id FROM contacts LIMIT 0');
     await pool.query('SELECT binding_id FROM tenant_device_bindings LIMIT 0');
-    await pool.query('SELECT username FROM tenant_admins LIMIT 0');
     await pool.query('SELECT code_id FROM tenant_registration_codes LIMIT 0');
     if(!isJwtConfigured()) return res.status(503).json({ok:false,db:true,tenant_schema:true,jwt_configured:false,warning:'JWT_SECRET must be at least 32 characters and must not use the development default.'});
     res.json({ok:true,db:true,tenant_schema:true,jwt_configured:true});
