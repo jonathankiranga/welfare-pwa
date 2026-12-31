@@ -31,8 +31,6 @@ DB_PASSWORD=your_database_password
 DB_NAME=cpanel_database_name
 DB_SSL=false
 JWT_SECRET=a-private-random-secret-of-at-least-32-characters
-ADMIN_USER=admin
-ADMIN_PASS=a-strong-admin-password
 PLATFORM_ADMIN_USER=platform-admin
 PLATFORM_ADMIN_PASS=a-different-strong-platform-password
 PORT=3000
@@ -63,7 +61,7 @@ Do not point the production app at an empty database and assume the existing con
 1. Stop writes to the old PWA while taking the final source backup/export.
 2. Export the complete existing TiDB database, including all tables and data. Preserve table names, primary keys, tenant IDs, timestamps, registration-code hashes, device-token hashes, and the legacy binding/OTP tables.
 3. Create the target database and user in cPanel and import the schema/data into it. If the source export includes TiDB-specific syntax that MariaDB rejects, convert the dump and resolve those statements before importing; do not discard rows to make the import pass.
-4. Confirm that the target contains the expected tables and compare row counts for `contacts`, `contact_groups`, `tenants`, `tenant_admins`, `tenant_registration_codes`, `tenant_device_bindings`, `device_bindings`, and `otp_challenges`.
+4. Confirm that the target contains the expected tables and compare row counts for `contacts`, `contact_groups`, `tenants`, `tenant_registration_codes`, `tenant_device_bindings`, `device_bindings`, and `otp_challenges`.
 5. Keep the original `JWT_SECRET` in the new hosting environment. Changing it invalidates existing JWT sessions/device tokens even if the database was copied correctly.
 6. Start the PWA on the new host and verify `/health`, administrator login, tenant-scoped contact snapshot, device status, and Android sync.
 7. Only after these checks pass should the old TiDB-backed service be retired.
@@ -72,7 +70,7 @@ If the target is a completely empty database rather than a full database import,
 
 ## Multi-tenant behaviour
 
-- The server derives tenant identity from a verified tenant-admin session or registered device token. Client-supplied tenant IDs are never trusted for authorization.
+- The server derives tenant identity from a verified registered device token. Client-supplied tenant IDs are never trusted for authorization.
 - Each Android installation is bound to one tenant.
 - Contacts and groups are tenant-scoped. Phone-number uniqueness is tenant-scoped.
 - The full snapshot endpoint remains `GET /api/contacts.json`; it returns all contacts and groups for the authenticated tenant and does not use a `since` parameter.
