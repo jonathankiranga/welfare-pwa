@@ -79,6 +79,11 @@ async function initDb() {
       CONSTRAINT fk_cgm_contact_tenant FOREIGN KEY (tenant_id,contactRemoteId) REFERENCES contacts(tenant_id,remoteId) ON DELETE CASCADE,
       CONSTRAINT fk_cgm_group_tenant FOREIGN KEY (tenant_id,groupRemoteId) REFERENCES contact_groups(tenant_id,remoteId) ON DELETE CASCADE
     )`);
+    // Upgrade a membership table created by an earlier rollout that lacked composite tenant foreign keys.
+    const [contactFk]=await pool.query("SELECT CONSTRAINT_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='contact_group_members' AND CONSTRAINT_NAME='fk_cgm_contact_tenant' LIMIT 1");
+    if(!contactFk.length) await pool.query('ALTER TABLE contact_group_members ADD CONSTRAINT fk_cgm_contact_tenant FOREIGN KEY (tenant_id,contactRemoteId) REFERENCES contacts(tenant_id,remoteId) ON DELETE CASCADE');
+    const [groupFk]=await pool.query("SELECT CONSTRAINT_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='contact_group_members' AND CONSTRAINT_NAME='fk_cgm_group_tenant' LIMIT 1");
+    if(!groupFk.length) await pool.query('ALTER TABLE contact_group_members ADD CONSTRAINT fk_cgm_group_tenant FOREIGN KEY (tenant_id,groupRemoteId) REFERENCES contact_groups(tenant_id,remoteId) ON DELETE CASCADE');
     // Idempotently migrate every legacy single-group assignment into the membership table.
     await pool.query(`INSERT IGNORE INTO contact_group_members (tenant_id,contactRemoteId,groupRemoteId,createdAt) SELECT tenant_id,remoteId,groupRemoteId,COALESCE(updatedAt,UNIX_TIMESTAMP()*1000) FROM contacts WHERE tenant_id IS NOT NULL AND groupRemoteId IS NOT NULL`);
     await pool.query(`CREATE TABLE IF NOT EXISTS device_bindings (api_key VARCHAR(64) PRIMARY KEY, bound_device_id VARCHAR(128), device_token VARCHAR(512), bound_at BIGINT, last_seen BIGINT)`);
