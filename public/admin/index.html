@@ -97,8 +97,7 @@ function setAdminState(){
   document.getElementById('adminLogin').style.display=signedIn?'none':'block';
   document.querySelectorAll('.container > .card').forEach(card=>{
     if(card.id==='adminLogin')return;
-    if(card.id==='platformTenantCard'||card.id==='homepageContentCard')card.style.display=signedIn&&platformAdmin?'block':'none';
-    else card.style.display=signedIn&&!platformAdmin?'block':'none';
+    card.style.display=signedIn?'block':'none';
   });
 }
 async function adminLogin(){
