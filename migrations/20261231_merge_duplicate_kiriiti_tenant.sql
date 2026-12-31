@@ -65,6 +65,19 @@ BEGIN
       SET MESSAGE_TEXT = 'Duplicate phone numbers exist in the combined tenant data. Reconcile them before merging.';
   END IF;
 
+  -- tenant_device_bindings has a globally unique device_id. Abort with a
+  -- clear diagnostic if both tenant records currently contain the same device.
+  SELECT COUNT(*) INTO v_count
+  FROM tenant_device_bindings AS old_binding
+  JOIN tenant_device_bindings AS canonical_binding
+    ON canonical_binding.device_id=old_binding.device_id
+  WHERE old_binding.tenant_id='00000000-0000-4000-8000-000000000001'
+    AND canonical_binding.tenant_id='c4b4c163-2ebc-4b3b-bcb1-7eb972682a12';
+  IF v_count <> 0 THEN
+    SIGNAL SQLSTATE '45000'
+      SET MESSAGE_TEXT = 'A device is bound to both tenant records. Reconcile duplicate device bindings before merging.';
+  END IF;
+
   -- Save memberships before changing parent tenant IDs. The original group ID
   -- is mapped to the group ID already known by the Android installation.
   DROP TEMPORARY TABLE IF EXISTS tmp_kiriiti_memberships;
