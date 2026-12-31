@@ -418,18 +418,27 @@ app.post('/api/tenants', platformAdminVerify, async(req,res)=>{
   if(name.length<2||name.length>255||!/^[a-z0-9][a-z0-9-]{1,78}[a-z0-9]$/.test(slug))
     return res.status(400).json({error:'Provide an organisation name and a 3–80 character unique slug.'});
   const tenantId=randomUUID(), now=Date.now();
-  const connection=await pool.getConnection();
+  let connection;
+  let transactionStarted=false;
   try{
+    // Acquire the connection inside the guarded block. Pool acquisition itself
+    // can fail before a transaction starts; Express 4 does not automatically
+    // forward rejected async route handlers to the error middleware.
+    connection=await pool.getConnection();
     await connection.beginTransaction();
+    transactionStarted=true;
     await connection.execute("INSERT INTO tenants (tenant_id,name,slug,status,created_at,updated_at) VALUES (?,?,?,'active',?,?)",[tenantId,name,slug,now,now]);
     await connection.commit();
+    transactionStarted=false;
     return res.status(201).json({ok:true,tenant:{id:tenantId,name,slug}});
   }catch(e){
-    try{await connection.rollback();}catch{}
-    if(e.code==='ER_DUP_ENTRY') return res.status(409).json({error:'That organisation slug already exists.'});
-    console.error('tenant creation failed:',e.message);
-    return res.status(500).json({error:'Could not create the organisation.'});
-  }finally{connection.release();}
+    if(connection && transactionStarted){try{await connection.rollback();}catch(rollbackError){console.error('tenant creation rollback failed:',rollbackError.message);}}
+    if(e.code==='ER_DUP_ENTRY') return res.status(409).json({error:'That organisation slug already exists. Check the organisation list before trying another slug.'});
+    console.error('tenant creation failed:',{code:e.code||null,message:e.message,sqlState:e.sqlState||null});
+    if(!res.headersSent) return res.status(503).json({error:'Organisation creation is temporarily unavailable. Check the database connection and tenant migration, then retry.'});
+  }finally{
+    if(connection) connection.release();
+  }
 });
 
 app.post('/api/tenant/device/reset', adminVerify, async(req,res)=>{
