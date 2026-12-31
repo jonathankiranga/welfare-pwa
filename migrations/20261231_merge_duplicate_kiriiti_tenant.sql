@@ -6,7 +6,7 @@
 --
 -- Run once against the production database after taking a verified backup.
 -- The procedure aborts and rolls back if either tenant/group is missing or if
--- merging would create duplicate phone numbers within the canonical tenant.
+-- the combined contact data contains duplicate phone numbers.
 
 DELIMITER //
 
