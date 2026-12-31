@@ -27,20 +27,6 @@ INSERT INTO tenants (tenant_id, name, slug, status, created_at, updated_at)
 SELECT '00000000-0000-4000-8000-000000000001', 'Kiriiti', 'kiriiti', 'active', UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000, UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000
 WHERE NOT EXISTS (SELECT 1 FROM tenants WHERE slug = 'kiriiti');
 
--- Administrator membership is separate from the server's signing secret.
--- Existing ADMIN_USER login is mapped to this tenant by application code.
-CREATE TABLE IF NOT EXISTS tenant_admins (
-  tenant_id VARCHAR(36) NOT NULL,
-  username VARCHAR(190) NOT NULL,
-  password_hash VARCHAR(255) NOT NULL,
-  role VARCHAR(32) NOT NULL DEFAULT 'admin',
-  status VARCHAR(20) NOT NULL DEFAULT 'active',
-  created_at BIGINT NOT NULL,
-  updated_at BIGINT NOT NULL,
-  PRIMARY KEY (tenant_id, username),
-  KEY idx_tenant_admin_username (username)
-);
-
 -- Registration codes are stored as hashes; raw codes are returned only once
 -- by the authenticated PWA administrator workflow.
 CREATE TABLE IF NOT EXISTS tenant_registration_codes (
