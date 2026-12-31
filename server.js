@@ -5,7 +5,17 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import fs from 'fs';
 import { randomUUID, createHash, randomBytes, randomInt } from 'crypto';
-import 'dotenv/config';
+import { fileURLToPath } from 'url';
+import dotenv from 'dotenv';
+
+// Load the production configuration from the .env file beside server.js.
+// override:true makes this file authoritative even if Passenger supplies stale values.
+const envPath = fileURLToPath(new URL('./.env', import.meta.url));
+const envResult = dotenv.config({ path: envPath, override: true });
+if (envResult.error) {
+  console.error('Unable to load the required .env file at:', envPath, envResult.error.message);
+  process.exit(1);
+}
 
 const app = express();
 app.use(cors());
