@@ -26,6 +26,7 @@ button.outline{background:#fff;color:var(--primary);border:1px solid var(--prima
   <div class="card" id="adminLogin"><h3>Administrator Sign In</h3><input id="adminUser" autocomplete="username" placeholder="Admin username"/><input id="adminPass" type="password" autocomplete="current-password" placeholder="Admin password"/><button onclick="adminLogin()">Sign In</button><p id="loginStatus" style="font-size:13px;color:var(--muted)"></p></div>
   <div class="card" id="platformTenantCard">
     <h3>Create Organisation</h3>
+    <label for="selectedTenantId">Selected organisation ID</label><input id="selectedTenantId" placeholder="Paste organisation ID returned after creation"/>
     <p style="color:var(--muted);font-size:13px">Platform administration. Create an isolated organisation. The platform administrator issues Android registration codes.</p>
     <input id="tenantName" placeholder="Organisation name"/>
     <input id="tenantSlug" placeholder="Unique slug (e.g. kirinyaga-welfare)"/>
@@ -114,19 +115,19 @@ async function adminLogin(){
   }catch(e){document.getElementById('loginStatus').textContent=e.message;}
 }
 async function api(path, opts={}){
-  opts.headers=Object.assign({'Content-Type':'application/json','X-Admin-Token':adminToken}, opts.headers||{});
+  opts.headers=Object.assign({'Content-Type':'application/json','X-Admin-Token':adminToken}, opts.headers||{});\n  const tenantId=document.getElementById('selectedTenantId')?.value.trim();\n  if(tenantId)opts.headers['X-Tenant-ID']=tenantId;
   const r=await fetch(path,opts);
   const text=await r.text();
   if(!r.ok){
     if(r.status===401){adminToken='';sessionStorage.removeItem('welfareAdminToken');setAdminState();}
-    if(text.includes('<!DOCTYPE')||text.includes('502')) throw new Error('Backend not ready — set TIDB_* env vars on Render and redeploy. ('+r.status+')');
+    if(text.includes('<!DOCTYPE')||text.includes('502')) throw new Error('Backend is not ready. Check the hosting database configuration and restart the application. ('+r.status+')');
     throw new Error(text);
   }
   try{return JSON.parse(text);}catch(e){throw new Error('Invalid JSON: '+text.slice(0,200));}
 }
 async function load(){
   setAdminState();
-  if(!adminToken||platformAdmin)return;
+  if(!adminToken)return;
   try{
     const data=await api('/api/contacts.json');
     const gSel=document.getElementById('cGroup'); gSel.innerHTML='';
@@ -271,13 +272,13 @@ async function revokeRegistrationCode(){
   }catch(e){document.getElementById('registrationStatus').textContent='Could not revoke code: '+e.message;}
 }
 async function loadDevice(){
-  if(!adminToken||platformAdmin)return;
+  if(!adminToken)return;
   try{
     const r=await api('/api/device/status'); document.getElementById('deviceStatus').innerText=JSON.stringify(r);
   }catch(e){ document.getElementById('deviceStatus').innerText='Device status: '+e.message; }
 }
 async function loadHomepageEditor(){
-  if(!adminToken||!platformAdmin)return;
+  if(!adminToken)return;
   try{
     const j=await api('/api/site-content');
     document.getElementById('hpTitle').value=j.title||'';
