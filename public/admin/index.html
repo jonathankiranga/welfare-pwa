@@ -251,7 +251,10 @@ async function createTenant(){
     document.getElementById('selectedTenantId').value=result.tenant.id;
   }catch(e){status.textContent='Creation failed: '+e.message;}
 }
-function loadTenantWorkspace(){\n  if(!document.getElementById('selectedTenantId').value.trim()){document.getElementById('selectedTenantStatus').textContent='Enter an organisation ID first.';return;}\n  load();loadDevice();\n}\nasync function createRegistrationCode(){
+function loadTenantWorkspace(){
+  if(!document.getElementById('selectedTenantId').value.trim()){document.getElementById('selectedTenantStatus').textContent='Enter an organisation ID first.';return;}
+  load();loadDevice();
+}\nasync function createRegistrationCode(){
   const status=document.getElementById('registrationStatus');
   status.textContent='Generating…';
   try{
